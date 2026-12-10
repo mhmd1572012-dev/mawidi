@@ -56,7 +56,7 @@ export default function Home() {
           <a href="#how" className="text-ink">كيف يعمل</a>
           <a href="#features" className="text-ink">المزايا</a>
           <a href="#pricing" className="text-ink">الأسعار</a>
-          <Link href="/dashboard" className="h-11 px-4.5 rounded-xl bg-brand text-white font-semibold grid place-items-center">ابدأ مجاناً</Link>
+          <Link href="/login" className="h-11 px-4.5 rounded-xl bg-brand text-white font-semibold grid place-items-center">ابدأ مجاناً</Link>
         </nav>
       </header>
 
@@ -68,7 +68,7 @@ export default function Home() {
             رابط حجز واحد لمحلك تضعه في إنستغرام وواتساب. الزبون يختار الخدمة والوقت في ٢٠ ثانية، ويصله تذكير تلقائي على واتساب قبل موعده.
           </p>
           <div className="flex flex-wrap gap-3">
-            <Link href="/dashboard" className="h-14 px-7 rounded-2xl bg-brand text-white text-[17px] font-semibold grid place-items-center">أنشئ رابط محلك مجاناً</Link>
+            <Link href="/login" className="h-14 px-7 rounded-2xl bg-brand text-white text-[17px] font-semibold grid place-items-center">أنشئ رابط محلك مجاناً</Link>
             <Link href="/salon-ahmed" className="h-14 px-6 rounded-2xl bg-white border border-line text-ink text-[17px] font-semibold grid place-items-center">شاهد مثالاً حياً</Link>
           </div>
           <span className="text-sm text-muted">بدون بطاقة بنكية · الإعداد في ٥ دقائق · إلغاء في أي وقت</span>
@@ -160,7 +160,7 @@ export default function Home() {
                   <li key={f} className="flex gap-2.5 items-center text-[15px]"><Check className="text-brand" />{f}</li>
                 ))}
               </ul>
-              <Link href="/dashboard" className={`h-12.5 rounded-xl font-semibold grid place-items-center ${p.popular ? "bg-brand text-white" : "bg-white border-[1.5px] border-[#C9C5BC] text-ink"}`}>{p.cta}</Link>
+              <Link href="/login" className={`h-12.5 rounded-xl font-semibold grid place-items-center ${p.popular ? "bg-brand text-white" : "bg-white border-[1.5px] border-[#C9C5BC] text-ink"}`}>{p.cta}</Link>
             </div>
           ))}
         </div>
@@ -185,7 +185,7 @@ export default function Home() {
         <div className="rounded-[28px] bg-ink text-white px-8 py-14 flex flex-col items-center gap-4.5 text-center">
           <h2 className="text-3xl md:text-4xl font-bold leading-snug">جهّز رابط محلك الآن، واستقبل أول حجز اليوم</h2>
           <p className="text-lg text-[#C9CDD1]">مجاني حتى ٣٠ حجزاً في الشهر. لا تحتاج بطاقة بنكية.</p>
-          <Link href="/dashboard" className="h-14 px-8 rounded-2xl bg-[#F5B86B] text-ink text-[17px] font-bold grid place-items-center">ابدأ مجاناً</Link>
+          <Link href="/login" className="h-14 px-8 rounded-2xl bg-[#F5B86B] text-ink text-[17px] font-bold grid place-items-center">ابدأ مجاناً</Link>
         </div>
       </section>
 

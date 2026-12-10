@@ -7,14 +7,14 @@ import {
   getBookingsForDay,
   getPendingMessages,
   getServices,
-  getShopBySlug,
   getSlots,
   type BookingRow,
   type BookingStatus,
 } from "@/lib/repo";
 import { BASE_URL } from "@/lib/notify";
 import { setStatusAction } from "./actions";
-import { DEMO_SLUG } from "./demo";
+import { requireShop } from "@/lib/guard";
+import { logoutAction } from "@/app/login/actions";
 import { CopyLink } from "./copy-link";
 
 const STATUS: Record<BookingStatus, { label: string; cls: string }> = {
@@ -46,9 +46,8 @@ export default function DashboardPage() {
 }
 
 async function Dashboard() {
+  const { shop } = await requireShop();
   await io();
-  const shop = getShopBySlug(DEMO_SLUG);
-  if (!shop) return <p className="p-10">لا يوجد محل تجريبي.</p>;
 
   const today = nowInZone(shop.timezone).date;
   const bookings = getBookingsForDay(shop.id, today);
@@ -62,12 +61,19 @@ async function Dashboard() {
 
   return (
     <main className="mx-auto w-full max-w-md min-h-screen px-5 pt-5 pb-10 flex flex-col gap-4">
-      <p className="rounded-xl bg-amber-soft text-[#7A4113] text-xs px-3 py-2">
-        نسخة تجريبية: لوحة المحل النموذجي بدون تسجيل دخول.
-      </p>
-      <div>
-        <p className="text-sm text-muted">{formatDateAr(today)}</p>
-        <h1 className="text-[22px] font-bold">{shop.name}</h1>
+      <div className="flex justify-between items-start gap-3">
+        <div>
+          <p className="text-sm text-muted">{formatDateAr(today)}</p>
+          <h1 className="text-[22px] font-bold">{shop.name}</h1>
+        </div>
+        <div className="flex gap-1.5">
+          <Link href="/setup/services" className="h-11 px-3 rounded-xl bg-white border border-line text-sm font-semibold grid place-items-center">
+            الخدمات والدوام
+          </Link>
+          <form action={logoutAction}>
+            <button type="submit" className="h-11 px-3 rounded-xl text-sm text-muted">خروج</button>
+          </form>
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-2.5">

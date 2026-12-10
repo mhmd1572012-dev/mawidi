@@ -1,17 +1,17 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getShopBySlug, setBookingStatus, type BookingStatus } from "@/lib/repo";
-import { DEMO_SLUG } from "./demo";
+import { setBookingStatus, type BookingStatus } from "@/lib/repo";
+import { requireShop } from "@/lib/guard";
 
 const ALLOWED: BookingStatus[] = ["confirmed", "arrived", "done", "no_show", "cancelled"];
 
-// TODO(auth): replace the demo shop with the signed-in owner's shop once phone login exists.
 export async function setStatusAction(formData: FormData): Promise<void> {
-  const shop = getShopBySlug(DEMO_SLUG);
+  // Only the signed-in owner, and only bookings of their own shop (checked in setBookingStatus).
+  const { shop } = await requireShop();
   const status = String(formData.get("status")) as BookingStatus;
   const id = Number(formData.get("id"));
-  if (!shop || !ALLOWED.includes(status) || !Number.isInteger(id)) return;
+  if (!ALLOWED.includes(status) || !Number.isInteger(id)) return;
   setBookingStatus(shop.id, id, status);
   revalidatePath("/dashboard");
 }

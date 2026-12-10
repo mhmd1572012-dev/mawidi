@@ -75,6 +75,27 @@ CREATE TABLE IF NOT EXISTS booking_services (
   price INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS owners (
+  id INTEGER PRIMARY KEY,
+  phone TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+);
+
+-- One-time login codes, stored hashed.
+CREATE TABLE IF NOT EXISTS login_codes (
+  phone TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
 -- WhatsApp outbox: every message the app would send. A worker delivers them
 -- once the WhatsApp Business API is connected.
 CREATE TABLE IF NOT EXISTS messages (
@@ -89,15 +110,28 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 `;
 
+function migrate(db: DatabaseSync) {
+  const cols = db.prepare("PRAGMA table_info(shops)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "owner_id")) {
+    db.exec("ALTER TABLE shops ADD COLUMN owner_id INTEGER REFERENCES owners(id)");
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS shops_by_owner ON shops (owner_id)");
+}
+
 function seedDemo(db: DatabaseSync) {
   const exists = db.prepare("SELECT 1 FROM shops WHERE slug = ?").get("salon-ahmed");
   if (exists) return;
 
+  // The demo shop belongs to a demo owner, who can sign in with this number.
+  const owner = db
+    .prepare("INSERT INTO owners (phone) VALUES (?) ON CONFLICT (phone) DO UPDATE SET phone = phone RETURNING id")
+    .get("966500000000") as { id: number };
+
   const shop = db
     .prepare(
-      "INSERT INTO shops (slug, name, category, district, address, owner_phone) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+      "INSERT INTO shops (owner_id, slug, name, category, district, address, owner_phone) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
-    .get("salon-ahmed", "صالون أحمد للحلاقة", "barber", "حي النخيل", "حي النخيل، شارع الملك فهد", "966500000000") as {
+    .get(owner.id, "salon-ahmed", "صالون أحمد للحلاقة", "barber", "حي النخيل", "حي النخيل، شارع الملك فهد", "966500000000") as {
     id: number;
   };
 
@@ -153,6 +187,7 @@ function open(): DatabaseSync {
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
   const db = new DatabaseSync(DB_PATH);
   db.exec(SCHEMA);
+  migrate(db);
   seedDemo(db);
   return db;
 }

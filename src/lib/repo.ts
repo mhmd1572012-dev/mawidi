@@ -170,8 +170,8 @@ export function getBookingsForDay(shopId: number, date: string): BookingRow[] {
 }
 
 export function setBookingStatus(shopId: number, bookingId: number, status: BookingStatus): void {
-  db.prepare("UPDATE bookings SET status = ? WHERE id = ? AND shop_id = ?").run(status, bookingId, shopId);
-  if (status === "cancelled" || status === "no_show") {
+  const res = db.prepare("UPDATE bookings SET status = ? WHERE id = ? AND shop_id = ?").run(status, bookingId, shopId);
+  if (res.changes > 0 && (status === "cancelled" || status === "no_show")) {
     db.prepare("DELETE FROM messages WHERE booking_id = ? AND sent_at IS NULL AND kind = 'reminder'").run(bookingId);
   }
 }
@@ -200,4 +200,78 @@ export function getPendingMessages(shopId: number, limit = 10) {
   return plainAll<{ to_phone: string; kind: string; body: string; send_at: string }>(
     db.prepare("SELECT to_phone, kind, body, send_at FROM messages WHERE shop_id = ? AND sent_at IS NULL ORDER BY id DESC LIMIT ?").all(shopId, limit),
   );
+}
+
+// ---------- Owners and shop setup ----------
+
+export function getShopByOwner(ownerId: number): Shop | null {
+  const row = db.prepare("SELECT * FROM shops WHERE owner_id = ?").get(ownerId);
+  return row ? plain<Shop>(row) : null;
+}
+
+const RESERVED_SLUGS = new Set([
+  "dashboard", "login", "logout", "setup", "signup", "api", "admin", "b", "app", "www",
+  "pricing", "help", "support", "terms", "privacy", "about", "_next", "static",
+]);
+
+export const SLUG_RULE = /^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$/;
+
+export type SlugCheck = "ok" | "invalid" | "taken";
+
+export function checkSlug(slug: string, exceptShopId?: number): SlugCheck {
+  if (!SLUG_RULE.test(slug) || slug.includes("--") || RESERVED_SLUGS.has(slug)) return "invalid";
+  const row = db.prepare("SELECT id FROM shops WHERE slug = ?").get(slug) as { id: number } | undefined;
+  return row && row.id !== exceptShopId ? "taken" : "ok";
+}
+
+export type ShopInfo = { name: string; category: string; district: string; slug: string };
+
+/** Create the owner's shop, or update it when they come back to step 1. */
+export function saveShopInfo(ownerId: number, ownerPhone: string, info: ShopInfo): Shop {
+  const existing = getShopByOwner(ownerId);
+  if (existing) {
+    db.prepare("UPDATE shops SET name = ?, category = ?, district = ?, address = ?, slug = ? WHERE id = ?").run(
+      info.name, info.category, info.district, info.district, info.slug, existing.id,
+    );
+  } else {
+    db.prepare(
+      "INSERT INTO shops (owner_id, owner_phone, name, category, district, address, slug) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(ownerId, ownerPhone, info.name, info.category, info.district, info.district, info.slug);
+  }
+  return getShopByOwner(ownerId)!;
+}
+
+export type ServiceDraft = { name: string; duration_min: number; price: number };
+
+export function replaceServices(shopId: number, services: ServiceDraft[]): void {
+  transaction(() => {
+    // Keep old rows for past bookings' history, just hide them.
+    db.prepare("UPDATE services SET active = 0 WHERE shop_id = ?").run(shopId);
+    const add = db.prepare("INSERT INTO services (shop_id, name, duration_min, price, sort) VALUES (?, ?, ?, ?, ?)");
+    services.forEach((s, i) => add.run(shopId, s.name, s.duration_min, s.price, i));
+  });
+}
+
+export type HoursDraft = { openMin: number; closeMin: number; openDays: number[] };
+
+export function setWeeklyHours(shopId: number, h: HoursDraft): void {
+  transaction(() => {
+    const up = db.prepare(
+      `INSERT INTO hours (shop_id, weekday, is_open, open_min, close_min) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (shop_id, weekday) DO UPDATE SET is_open = excluded.is_open, open_min = excluded.open_min, close_min = excluded.close_min`,
+    );
+    for (let wd = 0; wd < 7; wd++) up.run(shopId, wd, h.openDays.includes(wd) ? 1 : 0, h.openMin, h.closeMin);
+  });
+}
+
+export function getWeeklyHours(shopId: number): HoursDraft | null {
+  const rows = plainAll<{ weekday: number; is_open: number; open_min: number; close_min: number }>(
+    db.prepare("SELECT weekday, is_open, open_min, close_min FROM hours WHERE shop_id = ? ORDER BY weekday").all(shopId),
+  );
+  if (rows.length === 0) return null;
+  return {
+    openMin: rows[0].open_min,
+    closeMin: rows[0].close_min,
+    openDays: rows.filter((r) => r.is_open).map((r) => r.weekday),
+  };
 }
