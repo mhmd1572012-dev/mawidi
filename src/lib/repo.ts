@@ -1,0 +1,203 @@
+// Data access for the app. Server-only: it imports the database.
+import { db, transaction } from "./db";
+
+// node:sqlite returns null-prototype rows; React only serialises plain objects.
+const plain = <T,>(row: unknown): T => ({ ...(row as object) }) as T;
+const plainAll = <T,>(rows: unknown[]): T[] => rows.map((r) => plain<T>(r));
+import { computeSlots, type Interval, type Slot } from "./slots";
+import { addDays, nowInZone, weekdayOf } from "./format";
+import { queueBookingMessages } from "./notify";
+
+export type Shop = {
+  id: number;
+  slug: string;
+  name: string;
+  category: string;
+  district: string;
+  address: string;
+  timezone: string;
+  plan: string;
+};
+
+export type Service = { id: number; name: string; duration_min: number; price: number };
+
+export type BookingStatus = "confirmed" | "arrived" | "done" | "no_show" | "cancelled";
+
+export type BookingRow = {
+  id: number;
+  code: string;
+  date: string;
+  start_min: number;
+  end_min: number;
+  total_price: number;
+  status: BookingStatus;
+  customer_name: string;
+  customer_phone: string;
+  services: string; // comma separated names
+};
+
+/** How far ahead customers can book, and the minimum notice for same-day bookings. */
+export const BOOKING_WINDOW_DAYS = 14;
+const SAME_DAY_NOTICE_MIN = 30;
+
+export function getShopBySlug(slug: string): Shop | null {
+  const row = db.prepare("SELECT * FROM shops WHERE slug = ?").get(slug);
+  return row ? plain<Shop>(row) : null;
+}
+
+export function getServices(shopId: number): Service[] {
+  return plainAll<Service>(
+    db.prepare("SELECT id, name, duration_min, price FROM services WHERE shop_id = ? AND active = 1 ORDER BY sort, id").all(shopId),
+  );
+}
+
+function getOpening(shopId: number, date: string): Interval | null {
+  const row = db
+    .prepare("SELECT is_open, open_min, close_min FROM hours WHERE shop_id = ? AND weekday = ?")
+    .get(shopId, weekdayOf(date)) as { is_open: number; open_min: number; close_min: number } | undefined;
+  if (!row || !row.is_open) return null;
+  return { start: row.open_min, end: row.close_min };
+}
+
+function getBusy(shopId: number, date: string): Interval[] {
+  return (
+    db
+      .prepare("SELECT start_min, end_min FROM bookings WHERE shop_id = ? AND date = ? AND status != 'cancelled'")
+      .all(shopId, date) as { start_min: number; end_min: number }[]
+  ).map((b) => ({ start: b.start_min, end: b.end_min }));
+}
+
+/** Dates a customer can pick, with whether the shop is open that day. */
+export function getBookableDays(shop: Shop): { date: string; open: boolean }[] {
+  const today = nowInZone(shop.timezone).date;
+  return Array.from({ length: BOOKING_WINDOW_DAYS }, (_, i) => {
+    const date = addDays(today, i);
+    return { date, open: getOpening(shop.id, date) !== null };
+  });
+}
+
+export function getSlots(shop: Shop, date: string, duration: number): Slot[] {
+  const now = nowInZone(shop.timezone);
+  if (date < now.date || date > addDays(now.date, BOOKING_WINDOW_DAYS - 1)) return [];
+  return computeSlots({
+    open: getOpening(shop.id, date),
+    busy: getBusy(shop.id, date),
+    duration,
+    notBefore: date === now.date ? now.minute + SAME_DAY_NOTICE_MIN : 0,
+  });
+}
+
+function newCode(): string {
+  // Short, unambiguous, hard to guess: used in the customer's manage link.
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+export type CreateBookingInput = {
+  shop: Shop;
+  serviceIds: number[];
+  date: string;
+  start: number;
+  customerName: string;
+  customerPhone: string; // already normalised
+};
+
+export type CreateBookingResult = { ok: true; code: string } | { ok: false; error: "slot_taken" | "invalid" };
+
+export function createBooking(input: CreateBookingInput): CreateBookingResult {
+  const { shop } = input;
+  const all = getServices(shop.id);
+  const chosen = all.filter((s) => input.serviceIds.includes(s.id));
+  if (chosen.length === 0 || chosen.length !== new Set(input.serviceIds).size) return { ok: false, error: "invalid" };
+  const duration = chosen.reduce((sum, s) => sum + s.duration_min, 0);
+  const total = chosen.reduce((sum, s) => sum + s.price, 0);
+
+  return transaction(() => {
+    // Re-check inside the transaction so two customers cannot take the same time.
+    const slot = getSlots(shop, input.date, duration).find((s) => s.start === input.start);
+    if (!slot) return { ok: false, error: "invalid" } as const;
+    if (!slot.available) return { ok: false, error: "slot_taken" } as const;
+
+    db.prepare(
+      "INSERT INTO customers (shop_id, name, phone) VALUES (?, ?, ?) ON CONFLICT (shop_id, phone) DO UPDATE SET name = excluded.name",
+    ).run(shop.id, input.customerName, input.customerPhone);
+    const customer = db
+      .prepare("SELECT id FROM customers WHERE shop_id = ? AND phone = ?")
+      .get(shop.id, input.customerPhone) as { id: number };
+
+    const code = newCode();
+    const booking = db
+      .prepare(
+        "INSERT INTO bookings (code, shop_id, customer_id, date, start_min, end_min, total_price) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      )
+      .get(code, shop.id, customer.id, input.date, input.start, input.start + duration, total) as { id: number };
+
+    const addLine = db.prepare(
+      "INSERT INTO booking_services (booking_id, service_id, name, duration_min, price) VALUES (?, ?, ?, ?, ?)",
+    );
+    chosen.forEach((s) => addLine.run(booking.id, s.id, s.name, s.duration_min, s.price));
+
+    queueBookingMessages({
+      shop,
+      bookingId: booking.id,
+      code,
+      phone: input.customerPhone,
+      customerName: input.customerName,
+      date: input.date,
+      start: input.start,
+      end: input.start + duration,
+    });
+    return { ok: true, code } as const;
+  });
+}
+
+const BOOKING_SELECT = `
+  SELECT b.id, b.code, b.date, b.start_min, b.end_min, b.total_price, b.status,
+         c.name AS customer_name, c.phone AS customer_phone,
+         (SELECT group_concat(name, '، ') FROM booking_services WHERE booking_id = b.id) AS services
+  FROM bookings b JOIN customers c ON c.id = b.customer_id`;
+
+export function getBookingByCode(shopId: number, code: string): BookingRow | null {
+  const row = db.prepare(`${BOOKING_SELECT} WHERE b.shop_id = ? AND b.code = ?`).get(shopId, code);
+  return row ? plain<BookingRow>(row) : null;
+}
+
+export function getBookingsForDay(shopId: number, date: string): BookingRow[] {
+  return plainAll<BookingRow>(
+    db.prepare(`${BOOKING_SELECT} WHERE b.shop_id = ? AND b.date = ? ORDER BY b.start_min`).all(shopId, date),
+  );
+}
+
+export function setBookingStatus(shopId: number, bookingId: number, status: BookingStatus): void {
+  db.prepare("UPDATE bookings SET status = ? WHERE id = ? AND shop_id = ?").run(status, bookingId, shopId);
+  if (status === "cancelled" || status === "no_show") {
+    db.prepare("DELETE FROM messages WHERE booking_id = ? AND sent_at IS NULL AND kind = 'reminder'").run(bookingId);
+  }
+}
+
+export function cancelBookingByCustomer(shopId: number, code: string): boolean {
+  const res = db
+    .prepare("UPDATE bookings SET status = 'cancelled' WHERE shop_id = ? AND code = ? AND status = 'confirmed'")
+    .run(shopId, code);
+  if (res.changes > 0) {
+    db.prepare(
+      "DELETE FROM messages WHERE sent_at IS NULL AND kind = 'reminder' AND booking_id = (SELECT id FROM bookings WHERE code = ?)",
+    ).run(code);
+  }
+  return res.changes > 0;
+}
+
+export function countBookingsThisMonth(shop: Shop): number {
+  const month = nowInZone(shop.timezone).date.slice(0, 7);
+  const row = db
+    .prepare("SELECT count(*) AS n FROM bookings WHERE shop_id = ? AND substr(date, 1, 7) = ? AND status != 'cancelled'")
+    .get(shop.id, month) as { n: number };
+  return row.n;
+}
+
+export function getPendingMessages(shopId: number, limit = 10) {
+  return plainAll<{ to_phone: string; kind: string; body: string; send_at: string }>(
+    db.prepare("SELECT to_phone, kind, body, send_at FROM messages WHERE shop_id = ? AND sent_at IS NULL ORDER BY id DESC LIMIT ?").all(shopId, limit),
+  );
+}

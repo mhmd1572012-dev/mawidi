@@ -1,36 +1,37 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# موعدي – Mawidi
 
-## Getting Started
+نظام حجز مواعيد للمحلات الصغيرة (حلاقين، صالونات، عيادات) مع تذكير على واتساب.
 
-First, run the development server:
+## التشغيل
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev        # http://localhost:3000
+npm test           # اختبارات منطق المواعيد
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+يتطلب Node.js 22.13 أو أحدث (يستخدم `node:sqlite` المدمج).
+قاعدة البيانات تُنشأ تلقائياً في `data/mawidi.db` مع محل تجريبي.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## الصفحات
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| المسار | الوصف |
+|---|---|
+| `/` | الصفحة التسويقية |
+| `/salon-ahmed` | صفحة الحجز للزبون (المحل التجريبي) |
+| `/salon-ahmed/b/<code>` | تأكيد الحجز وإلغاؤه |
+| `/dashboard` | لوحة صاحب المحل (تجريبية، بدون تسجيل دخول) |
 
-## Learn More
+## البنية
 
-To learn more about Next.js, take a look at the following resources:
+- `src/lib/slots.ts`: حساب الأوقات المتاحة (منطق صافٍ ومُختبر).
+- `src/lib/repo.ts`: كل قراءة وكتابة على قاعدة البيانات. الحجز يُعاد فحصه داخل transaction لمنع الحجز المزدوج.
+- `src/lib/notify.ts`: رسائل واتساب (تأكيد فوري + تذكير قبل الموعد بساعتين)، تُحفظ في جدول `messages` حتى يُربط WhatsApp Business API.
+- `src/lib/db.ts`: SQLite للتطوير. للإنتاج يُستبدل بقاعدة Postgres مستضافة.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## الخطوات القادمة
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. تسجيل دخول صاحب المحل برقم الجوال (رمز تحقق على واتساب) وإعداد المحل لأول مرة.
+2. ربط WhatsApp Business API وإرسال الرسائل المستحقة.
+3. نقل قاعدة البيانات إلى Postgres والنشر.
+4. الاشتراكات والدفع (الباقات المجانية/الأساسية/الاحترافية).
