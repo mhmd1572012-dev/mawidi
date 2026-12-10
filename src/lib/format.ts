@@ -89,3 +89,14 @@ export function normalizePhone(raw: string): string | null {
   if (digits.length < 9 || digits.length > 15) return null;
   return digits;
 }
+
+/** The Saturday that starts the week containing `iso`. */
+export function startOfWeek(iso: string): string {
+  return addDays(iso, -((weekdayOf(iso) + 1) % 7));
+}
+
+export const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isValidISODate(v: unknown): v is string {
+  return typeof v === "string" && ISO_DATE.test(v) && toISODate(parseISODate(v)) === v;
+}

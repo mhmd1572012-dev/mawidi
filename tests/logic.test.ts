@@ -47,3 +47,13 @@ test("dates", () => {
   const r = nowInZone("Asia/Riyadh", new Date("2026-12-10T21:30:00Z"));
   assert.deepEqual(r, { date: "2026-12-11", minute: 30 });
 });
+
+import { startOfWeek, isValidISODate } from "../src/lib/format.ts";
+
+test("weeks start on Saturday", () => {
+  assert.equal(startOfWeek("2026-12-10"), "2026-12-05"); // Thursday → Saturday before
+  assert.equal(startOfWeek("2026-12-12"), "2026-12-12"); // Saturday itself
+  assert.equal(startOfWeek("2026-12-11"), "2026-12-05"); // Friday ends the week
+  assert.equal(isValidISODate("2026-02-30"), false);
+  assert.equal(isValidISODate("2026-02-28"), true);
+});

@@ -76,15 +76,28 @@ export function getBookableDays(shop: Shop): { date: string; open: boolean }[] {
   });
 }
 
-export function getSlots(shop: Shop, date: string, duration: number): Slot[] {
+/** How far ahead the owner can add appointments by hand. */
+export const OWNER_WINDOW_DAYS = 90;
+
+/**
+ * Start times for a service of `duration` minutes. Customers need notice for
+ * same-day bookings; the owner can also fill the current half hour (a walk-in).
+ */
+export function getSlots(shop: Shop, date: string, duration: number, opts: { byOwner?: boolean } = {}): Slot[] {
   const now = nowInZone(shop.timezone);
-  if (date < now.date || date > addDays(now.date, BOOKING_WINDOW_DAYS - 1)) return [];
+  const window = opts.byOwner ? OWNER_WINDOW_DAYS : BOOKING_WINDOW_DAYS;
+  if (date < now.date || date > addDays(now.date, window - 1)) return [];
+  const notice = opts.byOwner ? -29 : SAME_DAY_NOTICE_MIN;
   return computeSlots({
     open: getOpening(shop.id, date),
     busy: getBusy(shop.id, date),
     duration,
-    notBefore: date === now.date ? now.minute + SAME_DAY_NOTICE_MIN : 0,
+    notBefore: date === now.date ? now.minute + notice : 0,
   });
+}
+
+export function getOpeningFor(shopId: number, date: string): Interval | null {
+  return getOpening(shopId, date);
 }
 
 function newCode(): string {
@@ -101,6 +114,8 @@ export type CreateBookingInput = {
   start: number;
   customerName: string;
   customerPhone: string; // already normalised
+  byOwner?: boolean; // added by hand from the calendar
+  notify?: boolean; // queue WhatsApp confirmation and reminder (default true)
 };
 
 export type CreateBookingResult = { ok: true; code: string } | { ok: false; error: "slot_taken" | "invalid" };
@@ -115,7 +130,7 @@ export function createBooking(input: CreateBookingInput): CreateBookingResult {
 
   return transaction(() => {
     // Re-check inside the transaction so two customers cannot take the same time.
-    const slot = getSlots(shop, input.date, duration).find((s) => s.start === input.start);
+    const slot = getSlots(shop, input.date, duration, { byOwner: input.byOwner }).find((s) => s.start === input.start);
     if (!slot) return { ok: false, error: "invalid" } as const;
     if (!slot.available) return { ok: false, error: "slot_taken" } as const;
 
@@ -138,7 +153,7 @@ export function createBooking(input: CreateBookingInput): CreateBookingResult {
     );
     chosen.forEach((s) => addLine.run(booking.id, s.id, s.name, s.duration_min, s.price));
 
-    queueBookingMessages({
+    if (input.notify !== false) queueBookingMessages({
       shop,
       bookingId: booking.id,
       code,
@@ -274,4 +289,64 @@ export function getWeeklyHours(shopId: number): HoursDraft | null {
     closeMin: rows[0].close_min,
     openDays: rows.filter((r) => r.is_open).map((r) => r.weekday),
   };
+}
+
+// ---------- Calendar and customers ----------
+
+/** Non-cancelled bookings per date, for the week strip. */
+export function countBookingsByDate(shopId: number, from: string, to: string): Record<string, number> {
+  const rows = db
+    .prepare(
+      "SELECT date, count(*) AS n FROM bookings WHERE shop_id = ? AND date BETWEEN ? AND ? AND status != 'cancelled' GROUP BY date",
+    )
+    .all(shopId, from, to) as { date: string; n: number }[];
+  return Object.fromEntries(rows.map((r) => [r.date, r.n]));
+}
+
+export type CustomerFilter = "all" | "regular" | "away";
+
+export type CustomerRow = {
+  id: number;
+  name: string;
+  phone: string;
+  visits: number; // arrived/done, or confirmed on a past day
+  no_shows: number;
+  last_visit: string | null; // YYYY-MM-DD of the latest past visit
+  next_visit: string | null; // upcoming booking date
+  spent: number;
+};
+
+/** A customer with this many visits is a regular. */
+export const REGULAR_VISITS = 3;
+/** No visit for this many days, and nothing booked: worth winning back. */
+export const AWAY_DAYS = 30;
+
+export function getCustomers(shop: Shop, filter: CustomerFilter, query: string): CustomerRow[] {
+  const today = nowInZone(shop.timezone).date;
+  const rows = plainAll<CustomerRow>(
+    db
+      .prepare(
+        `SELECT c.id, c.name, c.phone,
+           count(CASE WHEN (b.status IN ('arrived','done') OR (b.status = 'confirmed' AND b.date < ?)) THEN 1 END) AS visits,
+           count(CASE WHEN b.status = 'no_show' THEN 1 END) AS no_shows,
+           max(CASE WHEN (b.status IN ('arrived','done') OR (b.status = 'confirmed' AND b.date < ?)) THEN b.date END) AS last_visit,
+           min(CASE WHEN b.status = 'confirmed' AND b.date >= ? THEN b.date END) AS next_visit,
+           coalesce(sum(CASE WHEN (b.status IN ('arrived','done') OR (b.status = 'confirmed' AND b.date < ?)) THEN b.total_price END), 0) AS spent
+         FROM customers c LEFT JOIN bookings b ON b.customer_id = c.id
+         WHERE c.shop_id = ?
+         GROUP BY c.id
+         ORDER BY coalesce(last_visit, next_visit, c.created_at) DESC`,
+      )
+      .all(today, today, today, today, shop.id),
+  );
+  const awayBefore = addDays(today, -AWAY_DAYS);
+  const q = query.trim();
+  // Phone search ignores Arabic digits, spaces and a leading 0 (numbers are stored as 9665…).
+  const digits = q.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\D/g, "").replace(/^0+/, "");
+  return rows.filter((r) => {
+    if (q && !r.name.includes(q) && !(digits.length >= 3 && r.phone.includes(digits))) return false;
+    if (filter === "regular") return r.visits >= REGULAR_VISITS;
+    if (filter === "away") return !r.next_visit && r.last_visit !== null && r.last_visit < awayBefore;
+    return true;
+  });
 }

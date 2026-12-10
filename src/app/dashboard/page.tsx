@@ -16,6 +16,7 @@ import { setStatusAction } from "./actions";
 import { requireShop } from "@/lib/guard";
 import { logoutAction } from "@/app/login/actions";
 import { CopyLink } from "./copy-link";
+import { OwnerNav } from "@/components/owner-nav";
 
 const STATUS: Record<BookingStatus, { label: string; cls: string }> = {
   confirmed: { label: "مؤكد", cls: "bg-wa text-wa-ink" },
@@ -39,9 +40,12 @@ const NEXT_ACTIONS: Record<BookingStatus, { status: BookingStatus; label: string
 
 export default function DashboardPage() {
   return (
-    <Suspense fallback={<div className="p-10 text-center text-muted">جارٍ التحميل…</div>}>
-      <Dashboard />
-    </Suspense>
+    <>
+      <Suspense fallback={<div className="p-10 text-center text-muted">جارٍ التحميل…</div>}>
+        <Dashboard />
+      </Suspense>
+      <OwnerNav active="today" />
+    </>
   );
 }
 
@@ -60,7 +64,7 @@ async function Dashboard() {
   const link = `${BASE_URL}/${shop.slug}`;
 
   return (
-    <main className="mx-auto w-full max-w-md min-h-screen px-5 pt-5 pb-10 flex flex-col gap-4">
+    <main className="mx-auto w-full max-w-md min-h-screen px-5 pt-5 pb-28 flex flex-col gap-4">
       <div className="flex justify-between items-start gap-3">
         <div>
           <p className="text-sm text-muted">{formatDateAr(today)}</p>
