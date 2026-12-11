@@ -1,9 +1,5 @@
 // Data access for the app. Server-only: it imports the database.
-import { db, transaction } from "./db";
-
-// node:sqlite returns null-prototype rows; React only serialises plain objects.
-const plain = <T,>(row: unknown): T => ({ ...(row as object) }) as T;
-const plainAll = <T,>(rows: unknown[]): T[] => rows.map((r) => plain<T>(r));
+import { db, transaction, type Sql } from "./db";
 import { computeSlots, type Interval, type Slot } from "./slots";
 import { addDays, nowInZone, weekdayOf } from "./format";
 import { queueBookingMessages } from "./notify";
@@ -40,39 +36,44 @@ export type BookingRow = {
 export const BOOKING_WINDOW_DAYS = 14;
 const SAME_DAY_NOTICE_MIN = 30;
 
-export function getShopBySlug(slug: string): Shop | null {
-  const row = db.prepare("SELECT * FROM shops WHERE slug = ?").get(slug);
-  return row ? plain<Shop>(row) : null;
+const SHOP_COLUMNS = "id, slug, name, category, district, address, timezone, plan";
+
+export async function getShopBySlug(slug: string): Promise<Shop | null> {
+  return (await db.get<Shop>(`SELECT ${SHOP_COLUMNS} FROM shops WHERE slug = ?`, [slug])) ?? null;
 }
 
-export function getServices(shopId: number): Service[] {
-  return plainAll<Service>(
-    db.prepare("SELECT id, name, duration_min, price FROM services WHERE shop_id = ? AND active = 1 ORDER BY sort, id").all(shopId),
-  );
+export async function getServices(shopId: number, q: Sql = db): Promise<Service[]> {
+  return q.all<Service>("SELECT id, name, duration_min, price FROM services WHERE shop_id = ? AND active = 1 ORDER BY sort, id", [shopId]);
 }
 
-function getOpening(shopId: number, date: string): Interval | null {
-  const row = db
-    .prepare("SELECT is_open, open_min, close_min FROM hours WHERE shop_id = ? AND weekday = ?")
-    .get(shopId, weekdayOf(date)) as { is_open: number; open_min: number; close_min: number } | undefined;
+type HoursRow = { weekday: number; is_open: number; open_min: number; close_min: number };
+
+async function getHoursRows(shopId: number, q: Sql = db): Promise<HoursRow[]> {
+  return q.all<HoursRow>("SELECT weekday, is_open, open_min, close_min FROM hours WHERE shop_id = ? ORDER BY weekday", [shopId]);
+}
+
+/** Opening hours on a date, from the shop's weekly rows (null when closed). */
+function openingOn(rows: HoursRow[], date: string): Interval | null {
+  const row = rows.find((r) => r.weekday === weekdayOf(date));
   if (!row || !row.is_open) return null;
   return { start: row.open_min, end: row.close_min };
 }
 
-function getBusy(shopId: number, date: string): Interval[] {
-  return (
-    db
-      .prepare("SELECT start_min, end_min FROM bookings WHERE shop_id = ? AND date = ? AND status != 'cancelled'")
-      .all(shopId, date) as { start_min: number; end_min: number }[]
-  ).map((b) => ({ start: b.start_min, end: b.end_min }));
+async function getBusy(shopId: number, date: string, q: Sql = db): Promise<Interval[]> {
+  const rows = await q.all<{ start_min: number; end_min: number }>(
+    "SELECT start_min, end_min FROM bookings WHERE shop_id = ? AND date = ? AND status != 'cancelled'",
+    [shopId, date],
+  );
+  return rows.map((b) => ({ start: b.start_min, end: b.end_min }));
 }
 
 /** Dates a customer can pick, with whether the shop is open that day. */
-export function getBookableDays(shop: Shop): { date: string; open: boolean }[] {
+export async function getBookableDays(shop: Shop): Promise<{ date: string; open: boolean }[]> {
   const today = nowInZone(shop.timezone).date;
+  const hours = await getHoursRows(shop.id);
   return Array.from({ length: BOOKING_WINDOW_DAYS }, (_, i) => {
     const date = addDays(today, i);
-    return { date, open: getOpening(shop.id, date) !== null };
+    return { date, open: openingOn(hours, date) !== null };
   });
 }
 
@@ -83,21 +84,33 @@ export const OWNER_WINDOW_DAYS = 90;
  * Start times for a service of `duration` minutes. Customers need notice for
  * same-day bookings; the owner can also fill the current half hour (a walk-in).
  */
-export function getSlots(shop: Shop, date: string, duration: number, opts: { byOwner?: boolean } = {}): Slot[] {
+export async function getSlots(
+  shop: Shop,
+  date: string,
+  duration: number,
+  opts: { byOwner?: boolean; q?: Sql } = {},
+): Promise<Slot[]> {
   const now = nowInZone(shop.timezone);
   const window = opts.byOwner ? OWNER_WINDOW_DAYS : BOOKING_WINDOW_DAYS;
   if (date < now.date || date > addDays(now.date, window - 1)) return [];
   const notice = opts.byOwner ? -29 : SAME_DAY_NOTICE_MIN;
+  const [hours, busy] = await Promise.all([getHoursRows(shop.id, opts.q), getBusy(shop.id, date, opts.q)]);
   return computeSlots({
-    open: getOpening(shop.id, date),
-    busy: getBusy(shop.id, date),
+    open: openingOn(hours, date),
+    busy,
     duration,
     notBefore: date === now.date ? now.minute + notice : 0,
   });
 }
 
-export function getOpeningFor(shopId: number, date: string): Interval | null {
-  return getOpening(shopId, date);
+export async function getOpeningFor(shopId: number, date: string): Promise<Interval | null> {
+  return openingOn(await getHoursRows(shopId), date);
+}
+
+/** Opening hours for several dates with one query (the calendar's week strip). */
+export async function getOpeningForDates(shopId: number, dates: string[]): Promise<Record<string, Interval | null>> {
+  const hours = await getHoursRows(shopId);
+  return Object.fromEntries(dates.map((d) => [d, openingOn(hours, d)]));
 }
 
 function newCode(): string {
@@ -120,40 +133,42 @@ export type CreateBookingInput = {
 
 export type CreateBookingResult = { ok: true; code: string } | { ok: false; error: "slot_taken" | "invalid" };
 
-export function createBooking(input: CreateBookingInput): CreateBookingResult {
+export async function createBooking(input: CreateBookingInput): Promise<CreateBookingResult> {
   const { shop } = input;
-  const all = getServices(shop.id);
+  const all = await getServices(shop.id);
   const chosen = all.filter((s) => input.serviceIds.includes(s.id));
   if (chosen.length === 0 || chosen.length !== new Set(input.serviceIds).size) return { ok: false, error: "invalid" };
   const duration = chosen.reduce((sum, s) => sum + s.duration_min, 0);
   const total = chosen.reduce((sum, s) => sum + s.price, 0);
 
-  return transaction(() => {
-    // Re-check inside the transaction so two customers cannot take the same time.
-    const slot = getSlots(shop, input.date, duration, { byOwner: input.byOwner }).find((s) => s.start === input.start);
+  return transaction(async (tx) => {
+    // Lock the shop so two bookings for it are checked one after the other,
+    // then re-check the time: two customers cannot take the same slot.
+    await tx.run("SELECT id FROM shops WHERE id = ? FOR UPDATE", [shop.id]);
+    const slots = await getSlots(shop, input.date, duration, { byOwner: input.byOwner, q: tx });
+    const slot = slots.find((s) => s.start === input.start);
     if (!slot) return { ok: false, error: "invalid" } as const;
     if (!slot.available) return { ok: false, error: "slot_taken" } as const;
 
-    db.prepare(
-      "INSERT INTO customers (shop_id, name, phone) VALUES (?, ?, ?) ON CONFLICT (shop_id, phone) DO UPDATE SET name = excluded.name",
-    ).run(shop.id, input.customerName, input.customerPhone);
-    const customer = db
-      .prepare("SELECT id FROM customers WHERE shop_id = ? AND phone = ?")
-      .get(shop.id, input.customerPhone) as { id: number };
+    const customer = (await tx.get<{ id: number }>(
+      `INSERT INTO customers (shop_id, name, phone) VALUES (?, ?, ?)
+       ON CONFLICT (shop_id, phone) DO UPDATE SET name = excluded.name RETURNING id`,
+      [shop.id, input.customerName, input.customerPhone],
+    ))!;
 
     const code = newCode();
-    const booking = db
-      .prepare(
-        "INSERT INTO bookings (code, shop_id, customer_id, date, start_min, end_min, total_price) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
-      )
-      .get(code, shop.id, customer.id, input.date, input.start, input.start + duration, total) as { id: number };
+    const booking = (await tx.get<{ id: number }>(
+      "INSERT INTO bookings (code, shop_id, customer_id, date, start_min, end_min, total_price) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      [code, shop.id, customer.id, input.date, input.start, input.start + duration, total],
+    ))!;
 
-    const addLine = db.prepare(
-      "INSERT INTO booking_services (booking_id, service_id, name, duration_min, price) VALUES (?, ?, ?, ?, ?)",
-    );
-    chosen.forEach((s) => addLine.run(booking.id, s.id, s.name, s.duration_min, s.price));
+    for (const s of chosen) {
+      await tx.run("INSERT INTO booking_services (booking_id, service_id, name, duration_min, price) VALUES (?, ?, ?, ?, ?)", [
+        booking.id, s.id, s.name, s.duration_min, s.price,
+      ]);
+    }
 
-    if (input.notify !== false) queueBookingMessages({
+    if (input.notify !== false) await queueBookingMessages(tx, {
       shop,
       bookingId: booking.id,
       code,
@@ -170,58 +185,58 @@ export function createBooking(input: CreateBookingInput): CreateBookingResult {
 const BOOKING_SELECT = `
   SELECT b.id, b.code, b.date, b.start_min, b.end_min, b.total_price, b.status,
          c.name AS customer_name, c.phone AS customer_phone,
-         (SELECT group_concat(name, '، ') FROM booking_services WHERE booking_id = b.id) AS services
+         (SELECT string_agg(name, '، ') FROM booking_services WHERE booking_id = b.id) AS services
   FROM bookings b JOIN customers c ON c.id = b.customer_id`;
 
-export function getBookingByCode(shopId: number, code: string): BookingRow | null {
-  const row = db.prepare(`${BOOKING_SELECT} WHERE b.shop_id = ? AND b.code = ?`).get(shopId, code);
-  return row ? plain<BookingRow>(row) : null;
+export async function getBookingByCode(shopId: number, code: string): Promise<BookingRow | null> {
+  return (await db.get<BookingRow>(`${BOOKING_SELECT} WHERE b.shop_id = ? AND b.code = ?`, [shopId, code])) ?? null;
 }
 
-export function getBookingsForDay(shopId: number, date: string): BookingRow[] {
-  return plainAll<BookingRow>(
-    db.prepare(`${BOOKING_SELECT} WHERE b.shop_id = ? AND b.date = ? ORDER BY b.start_min`).all(shopId, date),
-  );
+export async function getBookingsForDay(shopId: number, date: string): Promise<BookingRow[]> {
+  return db.all<BookingRow>(`${BOOKING_SELECT} WHERE b.shop_id = ? AND b.date = ? ORDER BY b.start_min`, [shopId, date]);
 }
 
-export function setBookingStatus(shopId: number, bookingId: number, status: BookingStatus): void {
-  const res = db.prepare("UPDATE bookings SET status = ? WHERE id = ? AND shop_id = ?").run(status, bookingId, shopId);
-  if (res.changes > 0 && (status === "cancelled" || status === "no_show")) {
-    db.prepare("DELETE FROM messages WHERE booking_id = ? AND sent_at IS NULL AND kind = 'reminder'").run(bookingId);
-  }
+export async function setBookingStatus(shopId: number, bookingId: number, status: BookingStatus): Promise<void> {
+  await transaction(async (tx) => {
+    const changed = await tx.run("UPDATE bookings SET status = ? WHERE id = ? AND shop_id = ?", [status, bookingId, shopId]);
+    if (changed > 0 && (status === "cancelled" || status === "no_show")) {
+      await tx.run("DELETE FROM messages WHERE booking_id = ? AND sent_at IS NULL AND kind = 'reminder'", [bookingId]);
+    }
+  });
 }
 
-export function cancelBookingByCustomer(shopId: number, code: string): boolean {
-  const res = db
-    .prepare("UPDATE bookings SET status = 'cancelled' WHERE shop_id = ? AND code = ? AND status = 'confirmed'")
-    .run(shopId, code);
-  if (res.changes > 0) {
-    db.prepare(
-      "DELETE FROM messages WHERE sent_at IS NULL AND kind = 'reminder' AND booking_id = (SELECT id FROM bookings WHERE code = ?)",
-    ).run(code);
-  }
-  return res.changes > 0;
+export async function cancelBookingByCustomer(shopId: number, code: string): Promise<boolean> {
+  return transaction(async (tx) => {
+    const booking = await tx.get<{ id: number }>(
+      "UPDATE bookings SET status = 'cancelled' WHERE shop_id = ? AND code = ? AND status = 'confirmed' RETURNING id",
+      [shopId, code],
+    );
+    if (!booking) return false;
+    await tx.run("DELETE FROM messages WHERE booking_id = ? AND sent_at IS NULL AND kind = 'reminder'", [booking.id]);
+    return true;
+  });
 }
 
-export function countBookingsThisMonth(shop: Shop): number {
+export async function countBookingsThisMonth(shop: Shop): Promise<number> {
   const month = nowInZone(shop.timezone).date.slice(0, 7);
-  const row = db
-    .prepare("SELECT count(*) AS n FROM bookings WHERE shop_id = ? AND substr(date, 1, 7) = ? AND status != 'cancelled'")
-    .get(shop.id, month) as { n: number };
-  return row.n;
+  const row = await db.get<{ n: number }>(
+    "SELECT count(*)::int AS n FROM bookings WHERE shop_id = ? AND substr(date, 1, 7) = ? AND status != 'cancelled'",
+    [shop.id, month],
+  );
+  return row?.n ?? 0;
 }
 
-export function getPendingMessages(shopId: number, limit = 10) {
-  return plainAll<{ to_phone: string; kind: string; body: string; send_at: string }>(
-    db.prepare("SELECT to_phone, kind, body, send_at FROM messages WHERE shop_id = ? AND sent_at IS NULL ORDER BY id DESC LIMIT ?").all(shopId, limit),
+export async function getPendingMessages(shopId: number, limit = 10) {
+  return db.all<{ to_phone: string; kind: string; body: string; send_at: string }>(
+    "SELECT to_phone, kind, body, send_at FROM messages WHERE shop_id = ? AND sent_at IS NULL ORDER BY id DESC LIMIT ?",
+    [shopId, limit],
   );
 }
 
 // ---------- Owners and shop setup ----------
 
-export function getShopByOwner(ownerId: number): Shop | null {
-  const row = db.prepare("SELECT * FROM shops WHERE owner_id = ?").get(ownerId);
-  return row ? plain<Shop>(row) : null;
+export async function getShopByOwner(ownerId: number): Promise<Shop | null> {
+  return (await db.get<Shop>(`SELECT ${SHOP_COLUMNS} FROM shops WHERE owner_id = ?`, [ownerId])) ?? null;
 }
 
 const RESERVED_SLUGS = new Set([
@@ -233,56 +248,56 @@ export const SLUG_RULE = /^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$/;
 
 export type SlugCheck = "ok" | "invalid" | "taken";
 
-export function checkSlug(slug: string, exceptShopId?: number): SlugCheck {
+export async function checkSlug(slug: string, exceptShopId?: number): Promise<SlugCheck> {
   if (!SLUG_RULE.test(slug) || slug.includes("--") || RESERVED_SLUGS.has(slug)) return "invalid";
-  const row = db.prepare("SELECT id FROM shops WHERE slug = ?").get(slug) as { id: number } | undefined;
+  const row = await db.get<{ id: number }>("SELECT id FROM shops WHERE slug = ?", [slug]);
   return row && row.id !== exceptShopId ? "taken" : "ok";
 }
 
 export type ShopInfo = { name: string; category: string; district: string; slug: string };
 
 /** Create the owner's shop, or update it when they come back to step 1. */
-export function saveShopInfo(ownerId: number, ownerPhone: string, info: ShopInfo): Shop {
-  const existing = getShopByOwner(ownerId);
-  if (existing) {
-    db.prepare("UPDATE shops SET name = ?, category = ?, district = ?, address = ?, slug = ? WHERE id = ?").run(
-      info.name, info.category, info.district, info.district, info.slug, existing.id,
-    );
-  } else {
-    db.prepare(
-      "INSERT INTO shops (owner_id, owner_phone, name, category, district, address, slug) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    ).run(ownerId, ownerPhone, info.name, info.category, info.district, info.district, info.slug);
-  }
-  return getShopByOwner(ownerId)!;
+export async function saveShopInfo(ownerId: number, ownerPhone: string, info: ShopInfo): Promise<Shop> {
+  const shop = await db.get<Shop>(
+    `INSERT INTO shops (owner_id, owner_phone, name, category, district, address, slug) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (owner_id) DO UPDATE SET name = excluded.name, category = excluded.category,
+       district = excluded.district, address = excluded.address, slug = excluded.slug
+     RETURNING ${SHOP_COLUMNS}`,
+    [ownerId, ownerPhone, info.name, info.category, info.district, info.district, info.slug],
+  );
+  return shop!;
 }
 
 export type ServiceDraft = { name: string; duration_min: number; price: number };
 
-export function replaceServices(shopId: number, services: ServiceDraft[]): void {
-  transaction(() => {
+export async function replaceServices(shopId: number, services: ServiceDraft[]): Promise<void> {
+  await transaction(async (tx) => {
     // Keep old rows for past bookings' history, just hide them.
-    db.prepare("UPDATE services SET active = 0 WHERE shop_id = ?").run(shopId);
-    const add = db.prepare("INSERT INTO services (shop_id, name, duration_min, price, sort) VALUES (?, ?, ?, ?, ?)");
-    services.forEach((s, i) => add.run(shopId, s.name, s.duration_min, s.price, i));
+    await tx.run("UPDATE services SET active = 0 WHERE shop_id = ?", [shopId]);
+    for (const [i, s] of services.entries()) {
+      await tx.run("INSERT INTO services (shop_id, name, duration_min, price, sort) VALUES (?, ?, ?, ?, ?)", [
+        shopId, s.name, s.duration_min, s.price, i,
+      ]);
+    }
   });
 }
 
 export type HoursDraft = { openMin: number; closeMin: number; openDays: number[] };
 
-export function setWeeklyHours(shopId: number, h: HoursDraft): void {
-  transaction(() => {
-    const up = db.prepare(
-      `INSERT INTO hours (shop_id, weekday, is_open, open_min, close_min) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (shop_id, weekday) DO UPDATE SET is_open = excluded.is_open, open_min = excluded.open_min, close_min = excluded.close_min`,
-    );
-    for (let wd = 0; wd < 7; wd++) up.run(shopId, wd, h.openDays.includes(wd) ? 1 : 0, h.openMin, h.closeMin);
+export async function setWeeklyHours(shopId: number, h: HoursDraft): Promise<void> {
+  await transaction(async (tx) => {
+    for (let wd = 0; wd < 7; wd++) {
+      await tx.run(
+        `INSERT INTO hours (shop_id, weekday, is_open, open_min, close_min) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (shop_id, weekday) DO UPDATE SET is_open = excluded.is_open, open_min = excluded.open_min, close_min = excluded.close_min`,
+        [shopId, wd, h.openDays.includes(wd) ? 1 : 0, h.openMin, h.closeMin],
+      );
+    }
   });
 }
 
-export function getWeeklyHours(shopId: number): HoursDraft | null {
-  const rows = plainAll<{ weekday: number; is_open: number; open_min: number; close_min: number }>(
-    db.prepare("SELECT weekday, is_open, open_min, close_min FROM hours WHERE shop_id = ? ORDER BY weekday").all(shopId),
-  );
+export async function getWeeklyHours(shopId: number): Promise<HoursDraft | null> {
+  const rows = await getHoursRows(shopId);
   if (rows.length === 0) return null;
   return {
     openMin: rows[0].open_min,
@@ -294,12 +309,11 @@ export function getWeeklyHours(shopId: number): HoursDraft | null {
 // ---------- Calendar and customers ----------
 
 /** Non-cancelled bookings per date, for the week strip. */
-export function countBookingsByDate(shopId: number, from: string, to: string): Record<string, number> {
-  const rows = db
-    .prepare(
-      "SELECT date, count(*) AS n FROM bookings WHERE shop_id = ? AND date BETWEEN ? AND ? AND status != 'cancelled' GROUP BY date",
-    )
-    .all(shopId, from, to) as { date: string; n: number }[];
+export async function countBookingsByDate(shopId: number, from: string, to: string): Promise<Record<string, number>> {
+  const rows = await db.all<{ date: string; n: number }>(
+    "SELECT date, count(*)::int AS n FROM bookings WHERE shop_id = ? AND date BETWEEN ? AND ? AND status != 'cancelled' GROUP BY date",
+    [shopId, from, to],
+  );
   return Object.fromEntries(rows.map((r) => [r.date, r.n]));
 }
 
@@ -321,23 +335,24 @@ export const REGULAR_VISITS = 3;
 /** No visit for this many days, and nothing booked: worth winning back. */
 export const AWAY_DAYS = 30;
 
-export function getCustomers(shop: Shop, filter: CustomerFilter, query: string): CustomerRow[] {
+export async function getCustomers(shop: Shop, filter: CustomerFilter, query: string): Promise<CustomerRow[]> {
   const today = nowInZone(shop.timezone).date;
-  const rows = plainAll<CustomerRow>(
-    db
-      .prepare(
-        `SELECT c.id, c.name, c.phone,
-           count(CASE WHEN (b.status IN ('arrived','done') OR (b.status = 'confirmed' AND b.date < ?)) THEN 1 END) AS visits,
-           count(CASE WHEN b.status = 'no_show' THEN 1 END) AS no_shows,
-           max(CASE WHEN (b.status IN ('arrived','done') OR (b.status = 'confirmed' AND b.date < ?)) THEN b.date END) AS last_visit,
-           min(CASE WHEN b.status = 'confirmed' AND b.date >= ? THEN b.date END) AS next_visit,
-           coalesce(sum(CASE WHEN (b.status IN ('arrived','done') OR (b.status = 'confirmed' AND b.date < ?)) THEN b.total_price END), 0) AS spent
-         FROM customers c LEFT JOIN bookings b ON b.customer_id = c.id
-         WHERE c.shop_id = ?
-         GROUP BY c.id
-         ORDER BY coalesce(last_visit, next_visit, c.created_at) DESC`,
-      )
-      .all(today, today, today, today, shop.id),
+  // A visit has happened once the customer arrived, or a confirmed booking's day has passed.
+  const visited = "(b.status IN ('arrived','done') OR (b.status = 'confirmed' AND b.date < ?))";
+  const rows = await db.all<CustomerRow>(
+    `SELECT id, name, phone, visits, no_shows, last_visit, next_visit, spent FROM (
+       SELECT c.id, c.name, c.phone, c.created_at,
+         count(CASE WHEN ${visited} THEN 1 END)::int AS visits,
+         count(CASE WHEN b.status = 'no_show' THEN 1 END)::int AS no_shows,
+         max(CASE WHEN ${visited} THEN b.date END) AS last_visit,
+         min(CASE WHEN b.status = 'confirmed' AND b.date >= ? THEN b.date END) AS next_visit,
+         coalesce(sum(CASE WHEN ${visited} THEN b.total_price END), 0)::int AS spent
+       FROM customers c LEFT JOIN bookings b ON b.customer_id = c.id
+       WHERE c.shop_id = ?
+       GROUP BY c.id
+     ) t
+     ORDER BY coalesce(last_visit, next_visit, created_at) DESC, id DESC`,
+    [today, today, today, today, shop.id],
   );
   const awayBefore = addDays(today, -AWAY_DAYS);
   const q = query.trim();

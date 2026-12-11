@@ -14,7 +14,7 @@ export async function ownerSlotsAction(date: string, serviceIds: number[]): Prom
   const { shop } = await requireShop();
   if (!isValidISODate(date)) return [];
   const ids = cleanIds(serviceIds);
-  const duration = getServices(shop.id)
+  const duration = (await getServices(shop.id))
     .filter((s) => ids.includes(s.id))
     .reduce((sum, s) => sum + s.duration_min, 0);
   if (duration === 0) return [];
@@ -36,7 +36,7 @@ export async function addBookingAction(input: {
   if (!phone) return { error: "رقم الجوال غير صحيح. مثال: 05XXXXXXXX" };
   if (!isValidISODate(input.date) || !Number.isInteger(input.start)) return { error: "اختر اليوم والوقت." };
 
-  const result = createBooking({
+  const result = await createBooking({
     shop,
     serviceIds: cleanIds(input.serviceIds),
     date: input.date,

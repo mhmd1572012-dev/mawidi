@@ -14,16 +14,16 @@ import type { Slot } from "@/lib/slots";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function durationFor(shopId: number, serviceIds: number[]): number {
-  return getServices(shopId)
+async function durationFor(shopId: number, serviceIds: number[]): Promise<number> {
+  return (await getServices(shopId))
     .filter((s) => serviceIds.includes(s.id))
     .reduce((sum, s) => sum + s.duration_min, 0);
 }
 
 export async function getSlotsAction(slug: string, date: string, serviceIds: number[]): Promise<Slot[]> {
-  const shop = getShopBySlug(slug);
+  const shop = await getShopBySlug(slug);
   if (!shop || !ISO_DATE.test(date) || !Array.isArray(serviceIds) || serviceIds.length > 10) return [];
-  const duration = durationFor(shop.id, serviceIds.map(Number));
+  const duration = await durationFor(shop.id, serviceIds.map(Number));
   if (duration === 0) return [];
   return getSlots(shop, date, duration);
 }
@@ -38,7 +38,7 @@ export async function bookAction(input: {
   name: string;
   phone: string;
 }): Promise<BookState> {
-  const shop = getShopBySlug(String(input.slug));
+  const shop = await getShopBySlug(String(input.slug));
   if (!shop) return { error: "المحل غير موجود.", code: null };
 
   const name = String(input.name ?? "").trim().slice(0, 60);
@@ -50,7 +50,7 @@ export async function bookAction(input: {
   }
   const serviceIds = Array.isArray(input.serviceIds) ? input.serviceIds.slice(0, 10).map(Number) : [];
 
-  const result = createBooking({ shop, serviceIds, date: input.date, start: input.start, customerName: name, customerPhone: phone });
+  const result = await createBooking({ shop, serviceIds, date: input.date, start: input.start, customerName: name, customerPhone: phone });
   if (!result.ok) {
     return {
       error:
@@ -65,9 +65,9 @@ export async function bookAction(input: {
 }
 
 export async function cancelAction(formData: FormData): Promise<void> {
-  const shop = getShopBySlug(String(formData.get("slug")));
+  const shop = await getShopBySlug(String(formData.get("slug")));
   if (!shop) return;
-  cancelBookingByCustomer(shop.id, String(formData.get("code")));
+  await cancelBookingByCustomer(shop.id, String(formData.get("code")));
   revalidatePath(`/${shop.slug}/b/${formData.get("code")}`);
   revalidatePath("/dashboard");
 }

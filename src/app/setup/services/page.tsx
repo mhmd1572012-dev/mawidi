@@ -20,7 +20,7 @@ export default function ServicesPage() {
 async function Step2() {
   const { shop } = await requireShop();
   const category = isCategory(shop.category) ? shop.category : "other";
-  const current = getServices(shop.id);
+  const current = await getServices(shop.id);
   const suggestions = SUGGESTED[category];
   const firstTime = current.length === 0;
 
@@ -37,7 +37,7 @@ async function Step2() {
     .filter((c) => !suggestions.some((s) => s.name === c.name))
     .slice(0, 3)
     .map((c) => ({ name: c.name, price: c.price, duration_min: c.duration_min }));
-  const hours = getWeeklyHours(shop.id) ?? { openMin: 15 * 60, closeMin: 23 * 60, openDays: [6, 0, 1, 2, 3, 4] };
+  const hours = (await getWeeklyHours(shop.id)) ?? { openMin: 15 * 60, closeMin: 23 * 60, openDays: [6, 0, 1, 2, 3, 4] };
   const label = CATEGORIES.find((c) => c.id === category)?.label ?? "";
 
   return (

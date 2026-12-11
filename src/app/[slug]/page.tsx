@@ -15,11 +15,10 @@ export default function ShopPage({ params }: PageProps<"/[slug]">) {
 async function ShopBooking({ params }: { params: PageProps<"/[slug]">["params"] }) {
   const { slug } = await params;
   await io();
-  const shop = getShopBySlug(slug);
+  const shop = await getShopBySlug(slug);
   if (!shop) notFound();
 
-  const services = getServices(shop.id);
-  const days = getBookableDays(shop);
+  const [services, days] = await Promise.all([getServices(shop.id), getBookableDays(shop)]);
 
   return (
     <main className="mx-auto w-full max-w-md min-h-screen flex flex-col">

@@ -54,13 +54,16 @@ async function Dashboard() {
   await io();
 
   const today = nowInZone(shop.timezone).date;
-  const bookings = getBookingsForDay(shop.id, today);
+  const [bookings, services, monthCount, outbox] = await Promise.all([
+    getBookingsForDay(shop.id, today),
+    getServices(shop.id),
+    countBookingsThisMonth(shop),
+    getPendingMessages(shop.id, 5),
+  ]);
   const active = bookings.filter((b) => b.status !== "cancelled" && b.status !== "no_show");
   const income = active.reduce((sum, b) => sum + b.total_price, 0);
-  const shortest = Math.min(...getServices(shop.id).map((s) => s.duration_min), 30);
-  const freeSlots = getSlots(shop, today, shortest).filter((s) => s.available).length;
-  const monthCount = countBookingsThisMonth(shop);
-  const outbox = getPendingMessages(shop.id, 5);
+  const shortest = Math.min(...services.map((s) => s.duration_min), 30);
+  const freeSlots = (await getSlots(shop, today, shortest)).filter((s) => s.available).length;
   const link = `${BASE_URL}/${shop.slug}`;
 
   return (

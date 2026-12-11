@@ -12,6 +12,6 @@ export async function setStatusAction(formData: FormData): Promise<void> {
   const status = String(formData.get("status")) as BookingStatus;
   const id = Number(formData.get("id"));
   if (!ALLOWED.includes(status) || !Number.isInteger(id)) return;
-  setBookingStatus(shop.id, id, status);
+  await setBookingStatus(shop.id, id, status);
   revalidatePath("/dashboard");
 }

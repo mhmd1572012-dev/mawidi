@@ -17,9 +17,9 @@ export default function BookingPage({ params }: PageProps<"/[slug]/b/[code]">) {
 async function BookingDetails({ params }: { params: PageProps<"/[slug]/b/[code]">["params"] }) {
   const { slug, code } = await params;
   await io();
-  const shop = getShopBySlug(slug);
+  const shop = await getShopBySlug(slug);
   if (!shop) notFound();
-  const b = getBookingByCode(shop.id, code);
+  const b = await getBookingByCode(shop.id, code);
   if (!b) notFound();
 
   const cancelled = b.status === "cancelled";

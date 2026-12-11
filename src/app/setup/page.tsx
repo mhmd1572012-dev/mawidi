@@ -18,7 +18,7 @@ export default function SetupPage() {
 
 async function Step1() {
   const owner = await requireOwner();
-  const shop = getShopByOwner(owner.id);
+  const shop = await getShopByOwner(owner.id);
   return (
     <>
       <Steps step={1} />

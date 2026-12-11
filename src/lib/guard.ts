@@ -11,7 +11,7 @@ export async function requireOwner(): Promise<Owner> {
 
 export async function requireShop(): Promise<{ owner: Owner; shop: Shop }> {
   const owner = await requireOwner();
-  const shop = getShopByOwner(owner.id);
+  const shop = await getShopByOwner(owner.id);
   if (!shop) redirect("/setup");
   return { owner, shop };
 }

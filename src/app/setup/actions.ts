@@ -17,14 +17,14 @@ export async function saveShopAction(_: SetupState, formData: FormData): Promise
 
   if (name.length < 2) return { error: "اكتب اسم المحل." };
   if (!isCategory(category)) return { error: "اختر نوع النشاط." };
-  const existing = getShopByOwner(owner.id);
-  const slugState = checkSlug(slug, existing?.id);
+  const existing = await getShopByOwner(owner.id);
+  const slugState = await checkSlug(slug, existing?.id);
   if (slugState === "invalid") {
     return { error: "الرابط يجب أن يكون من ٣ إلى ٣٠ حرفاً: أحرف إنجليزية صغيرة وأرقام وشرطة (-) فقط." };
   }
   if (slugState === "taken") return { error: "هذا الرابط مستخدم. جرّب رابطاً آخر." };
 
-  saveShopInfo(owner.id, owner.phone, { name, category, district, slug });
+  await saveShopInfo(owner.id, owner.phone, { name, category, district, slug });
   redirect("/setup/services");
 }
 
@@ -58,8 +58,8 @@ export async function saveServicesAction(_: SetupState, formData: FormData): Pro
   }
   if (openDays.length === 0) return { error: "اختر يوم عمل واحداً على الأقل." };
 
-  replaceServices(shop.id, services.slice(0, MAX_SERVICES));
-  setWeeklyHours(shop.id, { openMin, closeMin, openDays });
+  await replaceServices(shop.id, services.slice(0, MAX_SERVICES));
+  await setWeeklyHours(shop.id, { openMin, closeMin, openDays });
   revalidatePath(`/${shop.slug}`);
   redirect("/setup/ready");
 }

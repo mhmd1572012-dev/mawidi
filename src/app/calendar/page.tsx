@@ -14,7 +14,7 @@ import {
   toArabicDigits,
   WEEKDAYS_AR,
 } from "@/lib/format";
-import { countBookingsByDate, getBookingsForDay, getOpeningFor, type BookingStatus } from "@/lib/repo";
+import { countBookingsByDate, getBookingsForDay, getOpeningForDates, type BookingStatus } from "@/lib/repo";
 
 export const metadata = { title: "التقويم – موعدي" };
 
@@ -50,10 +50,14 @@ async function Calendar({ searchParams }: { searchParams: PageProps<"/calendar">
   const day = isValidISODate(d) ? d : today;
   const weekStart = startOfWeek(day);
   const week = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-  const counts = countBookingsByDate(shop.id, week[0], week[6]);
+  const [counts, openings, allBookings] = await Promise.all([
+    countBookingsByDate(shop.id, week[0], week[6]),
+    getOpeningForDates(shop.id, [...week, day]),
+    getBookingsForDay(shop.id, day),
+  ]);
 
-  const opening = getOpeningFor(shop.id, day);
-  const bookings = getBookingsForDay(shop.id, day).filter((b) => b.status !== "cancelled");
+  const opening = openings[day];
+  const bookings = allBookings.filter((b) => b.status !== "cancelled");
   // Show the opening hours, stretched to include any booking outside them.
   const startHour = Math.floor(Math.min(opening?.start ?? 9 * 60, ...bookings.map((b) => b.start_min)) / 60);
   const endHour = Math.ceil(Math.max(opening?.end ?? 21 * 60, ...bookings.map((b) => b.end_min)) / 60);
@@ -81,7 +85,7 @@ async function Calendar({ searchParams }: { searchParams: PageProps<"/calendar">
           {week.map((date) => {
             const on = date === day;
             const n = counts[date] ?? 0;
-            const closed = getOpeningFor(shop.id, date) === null;
+            const closed = openings[date] === null;
             return (
               <Link
                 key={date}

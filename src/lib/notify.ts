@@ -1,6 +1,6 @@
 // WhatsApp messages. For now they are written to the `messages` outbox table;
 // connecting the WhatsApp Business API means adding a worker that sends due rows.
-import { db } from "./db";
+import type { Sql } from "./db";
 import { formatDateAr, formatMinutes, nowInZone, parseISODate } from "./format";
 
 export const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL ?? "http://localhost:3000";
@@ -25,15 +25,14 @@ type BookingInfo = {
   end: number;
 };
 
-export function queueBookingMessages(b: BookingInfo): void {
+export async function queueBookingMessages(q: Sql, b: BookingInfo): Promise<void> {
   const manage = `${BASE_URL}/${b.shop.slug}/b/${b.code}`;
   const when = `${formatDateAr(b.date)} الساعة ${formatMinutes(b.start)}`;
   const startUtc = zonedToUtc(b.date, b.start, b.shop.timezone);
-  const add = db.prepare(
-    "INSERT INTO messages (shop_id, booking_id, to_phone, kind, body, send_at) VALUES (?, ?, ?, ?, ?, ?)",
-  );
+  const add = (...values: unknown[]) =>
+    q.run("INSERT INTO messages (shop_id, booking_id, to_phone, kind, body, send_at) VALUES (?, ?, ?, ?, ?, ?)", values);
 
-  add.run(
+  await add(
     b.shop.id,
     b.bookingId,
     b.phone,
@@ -44,7 +43,7 @@ export function queueBookingMessages(b: BookingInfo): void {
 
   const reminderAt = new Date(startUtc.getTime() - REMINDER_BEFORE_MIN * 60_000);
   if (reminderAt.getTime() > Date.now()) {
-    add.run(
+    await add(
       b.shop.id,
       b.bookingId,
       b.phone,

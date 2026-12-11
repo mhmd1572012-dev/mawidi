@@ -43,8 +43,10 @@ async function Customers({ searchParams }: { searchParams: PageProps<"/customers
   const filter: CustomerFilter = FILTERS.some((f) => f.key === sp.f) ? (sp.f as CustomerFilter) : "all";
   const q = typeof sp.q === "string" ? sp.q.slice(0, 40) : "";
   const today = nowInZone(shop.timezone).date;
-  const rows = getCustomers(shop, filter, q);
-  const away = filter === "all" && !q ? getCustomers(shop, "away", "") : [];
+  const [rows, away] = await Promise.all([
+    getCustomers(shop, filter, q),
+    filter === "all" && !q ? getCustomers(shop, "away", "") : [],
+  ]);
   const bookLink = `${BASE_URL}/${shop.slug}`;
 
   const href = (f: CustomerFilter) => {

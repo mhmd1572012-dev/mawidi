@@ -35,7 +35,7 @@ async function NewBooking({ searchParams }: { searchParams: PageProps<"/calendar
         </Link>
         <h1 className="text-[22px] font-bold">موعد جديد</h1>
       </div>
-      <NewBookingForm services={getServices(shop.id)} initialDate={date} minDate={today} maxDate={last} />
+      <NewBookingForm services={await getServices(shop.id)} initialDate={date} minDate={today} maxDate={last} />
     </>
   );
 }
