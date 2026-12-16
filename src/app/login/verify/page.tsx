@@ -27,7 +27,7 @@ async function Verify({ searchParams }: { searchParams: PageProps<"/login/verify
   const phone = store.get(PHONE_COOKIE)?.value;
   if (!phone) redirect("/login");
   const devCode = showCodeOnScreen() ? store.get(DEV_CODE_COOKIE)?.value : undefined;
-  const { wait, sent } = await searchParams;
+  const { wait, sent, failed } = await searchParams;
   const waitSec = Number(wait) || 0;
 
   return (
@@ -45,6 +45,11 @@ async function Verify({ searchParams }: { searchParams: PageProps<"/login/verify
       {waitSec > 0 && (
         <p className="rounded-xl bg-amber-soft text-[#7A4113] p-3 text-sm">
           أرسلنا لك رمزاً قبل قليل. استخدمه، أو اطلب رمزاً جديداً بعد {toArabicDigits(waitSec)} ثانية.
+        </p>
+      )}
+      {failed && (
+        <p role="alert" className="rounded-xl bg-amber-soft text-[#7A4113] p-3 text-sm">
+          تعذّر إرسال رمز جديد على واتساب. حاول مرة أخرى بعد قليل.
         </p>
       )}
       {sent && <p className="rounded-xl bg-wa text-wa-ink p-3 text-sm">أرسلنا رمزاً جديداً.</p>}

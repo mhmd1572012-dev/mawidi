@@ -15,6 +15,7 @@ export async function requestCodeAction(_: FormState, formData: FormData): Promi
   if (!phone) return { error: "رقم الجوال غير صحيح. مثال: 05XXXXXXXX" };
 
   const res = await requestLoginCode(phone);
+  if (!res.ok && res.error !== "too_soon") return { error: sendErrorText(res.error) };
   const store = await cookies();
   if (!res.ok) {
     // A code was sent recently: let them enter it instead of sending another.
@@ -24,6 +25,12 @@ export async function requestCodeAction(_: FormState, formData: FormData): Promi
   store.set(PHONE_COOKIE, phone, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 900 });
   if (res.devCode) store.set(DEV_CODE_COOKIE, res.devCode, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 600 });
   redirect("/login/verify");
+}
+
+function sendErrorText(error: "send_failed" | "unavailable"): string {
+  return error === "send_failed"
+    ? "تعذّر إرسال الرمز على واتساب. تأكد أن الرقم عليه واتساب وحاول بعد قليل."
+    : "الدخول متوقف مؤقتاً لأن إرسال الرموز غير مفعّل. تواصل مع الدعم.";
 }
 
 export async function verifyCodeAction(_: FormState, formData: FormData): Promise<FormState> {
@@ -52,7 +59,7 @@ export async function resendCodeAction(): Promise<void> {
   const phone = store.get(PHONE_COOKIE)?.value;
   if (!phone) redirect("/login");
   const res = await requestLoginCode(phone);
-  if (!res.ok) redirect(`/login/verify?wait=${res.waitSec}`);
+  if (!res.ok) redirect(res.error === "too_soon" ? `/login/verify?wait=${res.waitSec}` : "/login/verify?failed=1");
   if (res.devCode) store.set(DEV_CODE_COOKIE, res.devCode, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 600 });
   redirect("/login/verify?sent=1");
 }
