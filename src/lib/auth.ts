@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto
 import { cookies } from "next/headers";
 import { io } from "next/cache";
 import { db } from "./db";
+import { sendLoginCodeWhatsApp, whatsAppConfig } from "./whatsapp";
 
 export const SESSION_COOKIE = "mawidi_session";
 const SESSION_DAYS = 30;
@@ -13,14 +14,18 @@ export const CODE_LENGTH = 6;
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
 
-/** Until WhatsApp is connected, the code is shown on screen in development only. */
+/**
+ * In development without WhatsApp, the code is shown on screen. In production it is
+ * never shown: it goes only to the owner's WhatsApp.
+ */
 export function showCodeOnScreen(): boolean {
-  return process.env.NODE_ENV !== "production" || process.env.MAWIDI_SHOW_OTP === "1";
+  return process.env.NODE_ENV !== "production" && !whatsAppConfig();
 }
 
 export type RequestCodeResult =
   | { ok: true; devCode?: string }
-  | { ok: false; error: "too_soon"; waitSec: number };
+  | { ok: false; error: "too_soon"; waitSec: number }
+  | { ok: false; error: "send_failed" | "unavailable" };
 
 export async function requestLoginCode(phone: string): Promise<RequestCodeResult> {
   const existing = await db.get<{ created_at: string }>("SELECT created_at FROM login_codes WHERE phone = ?", [phone]);
@@ -37,8 +42,17 @@ export async function requestLoginCode(phone: string): Promise<RequestCodeResult
     [phone, sha256(`${phone}:${code}`), now.toISOString(), new Date(now.getTime() + CODE_TTL_MIN * 60_000).toISOString()],
   );
 
-  // TODO(whatsapp): send `رمز الدخول إلى موعدي: ${code}` through the WhatsApp Business API.
-  return { ok: true, devCode: showCodeOnScreen() ? code : undefined };
+  if (showCodeOnScreen()) return { ok: true, devCode: code };
+
+  const wa = whatsAppConfig();
+  const sent = wa ? await sendLoginCodeWhatsApp(wa, phone, code) : false;
+  if (!sent) {
+    // Nothing reached the owner: drop the code so they can retry at once.
+    await db.run("DELETE FROM login_codes WHERE phone = ?", [phone]);
+    if (!wa) console.error("[auth] WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID are not set: login codes cannot be sent");
+    return { ok: false, error: wa ? "send_failed" : "unavailable" };
+  }
+  return { ok: true };
 }
 
 export type VerifyResult = { ok: true; ownerId: number } | { ok: false; error: "wrong" | "expired" | "locked" };
