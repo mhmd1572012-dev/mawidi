@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { demoEnabled } from "@/lib/demo";
 
 const steps = [
   { n: "١", title: "سجّل برقم جوالك", body: "أدخل اسم محلك ونوع نشاطك. بدون كلمة مرور، فقط رمز يصلك على واتساب." },
@@ -69,7 +70,9 @@ export default function Home() {
           </p>
           <div className="flex flex-wrap gap-3">
             <Link href="/login" className="h-14 px-7 rounded-2xl bg-brand text-white text-[17px] font-semibold grid place-items-center">أنشئ رابط محلك مجاناً</Link>
-            <Link href="/salon-ahmed" className="h-14 px-6 rounded-2xl bg-white border border-line text-ink text-[17px] font-semibold grid place-items-center">شاهد مثالاً حياً</Link>
+            {demoEnabled() && (
+              <Link href="/salon-ahmed" className="h-14 px-6 rounded-2xl bg-white border border-line text-ink text-[17px] font-semibold grid place-items-center">شاهد مثالاً حياً</Link>
+            )}
           </div>
           <span className="text-sm text-muted">بدون بطاقة بنكية · الإعداد في ٥ دقائق · إلغاء في أي وقت</span>
         </div>
