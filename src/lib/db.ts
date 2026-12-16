@@ -2,6 +2,7 @@
 // DATABASE_URL (Neon on Vercel). Without it (local development, tests) it runs
 // PGlite: the same Postgres, embedded, so no setup is needed.
 import path from "node:path";
+import { demoEnabled } from "./demo";
 import { nowInZone } from "./format";
 
 /** Something that runs queries: the database, or an open transaction. */
@@ -265,7 +266,7 @@ async function open(): Promise<Backend> {
     for (const statement of SCHEMA.split(";").map((s) => s.trim()).filter(Boolean)) {
       await query(statement, []);
     }
-    if (process.env.MAWIDI_SEED_DEMO !== "0") await seedDemo(sqlFrom(query));
+    if (demoEnabled()) await seedDemo(sqlFrom(query));
   });
   return backend;
 }
