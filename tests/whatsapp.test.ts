@@ -90,3 +90,18 @@ test("sendTemplate turns a Graph API error into a WhatsAppError", async (t) => {
     (e: unknown) => e instanceof WhatsAppError && e.retryable && !e.fatal,
   );
 });
+
+test("sendTemplate adds extra components such as a copy-code button", async (t) => {
+  let body: { template: { components: unknown[] } } | undefined;
+  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+    body = JSON.parse(String(init.body));
+    return Response.json({ messages: [{ id: "wamid.2" }] });
+  });
+  const cfg = whatsAppConfig({ WHATSAPP_TOKEN: "tok", WHATSAPP_PHONE_NUMBER_ID: "555" })!;
+  const button = { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text" as const, text: "123456" }] };
+  await sendTemplate(cfg, { to: "966500000000", template: "mawidi_login_code", params: ["123456"], components: [button] });
+  assert.deepEqual(body!.template.components, [
+    { type: "body", parameters: [{ type: "text", text: "123456" }] },
+    button,
+  ]);
+});

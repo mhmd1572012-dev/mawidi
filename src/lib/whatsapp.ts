@@ -51,7 +51,11 @@ export function classifyError(status: number, body: GraphError): WhatsAppError {
   return new WhatsAppError(text, false);
 }
 
-export type TemplateMessage = { to: string; template: string; params: string[] };
+/** A template component other than the body, e.g. the copy-code button of an authentication template:
+ *  `{ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: code }] }` */
+export type TemplateComponent = { type: string; sub_type?: string; index?: string; parameters: { type: "text"; text: string }[] };
+
+export type TemplateMessage = { to: string; template: string; params: string[]; components?: TemplateComponent[] };
 
 /** Send one template message. Returns WhatsApp's message id (wamid). */
 export async function sendTemplate(cfg: WhatsAppConfig, msg: TemplateMessage): Promise<string> {
@@ -68,7 +72,10 @@ export async function sendTemplate(cfg: WhatsAppConfig, msg: TemplateMessage): P
         template: {
           name: msg.template,
           language: { code: cfg.language },
-          components: [{ type: "body", parameters: msg.params.map((text) => ({ type: "text", text })) }],
+          components: [
+            ...(msg.params.length ? [{ type: "body", parameters: msg.params.map((text) => ({ type: "text", text })) }] : []),
+            ...(msg.components ?? []),
+          ],
         },
       }),
       signal: AbortSignal.timeout(15_000),
