@@ -200,7 +200,7 @@ export async function setBookingStatus(shopId: number, bookingId: number, status
   await transaction(async (tx) => {
     const changed = await tx.run("UPDATE bookings SET status = ? WHERE id = ? AND shop_id = ?", [status, bookingId, shopId]);
     if (changed > 0 && (status === "cancelled" || status === "no_show")) {
-      await tx.run("DELETE FROM messages WHERE booking_id = ? AND sent_at IS NULL AND kind = 'reminder'", [bookingId]);
+      await tx.run("DELETE FROM messages WHERE booking_id = ? AND status = 'pending' AND kind = 'reminder'", [bookingId]);
     }
   });
 }
@@ -212,7 +212,7 @@ export async function cancelBookingByCustomer(shopId: number, code: string): Pro
       [shopId, code],
     );
     if (!booking) return false;
-    await tx.run("DELETE FROM messages WHERE booking_id = ? AND sent_at IS NULL AND kind = 'reminder'", [booking.id]);
+    await tx.run("DELETE FROM messages WHERE booking_id = ? AND status = 'pending' AND kind = 'reminder'", [booking.id]);
     return true;
   });
 }
@@ -228,7 +228,7 @@ export async function countBookingsThisMonth(shop: Shop): Promise<number> {
 
 export async function getPendingMessages(shopId: number, limit = 10) {
   return db.all<{ to_phone: string; kind: string; body: string; send_at: string }>(
-    "SELECT to_phone, kind, body, send_at FROM messages WHERE shop_id = ? AND sent_at IS NULL ORDER BY id DESC LIMIT ?",
+    "SELECT to_phone, kind, body, send_at FROM messages WHERE shop_id = ? AND status = 'pending' ORDER BY id DESC LIMIT ?",
     [shopId, limit],
   );
 }

@@ -1,78 +1,91 @@
-// Sends login codes through the WhatsApp Cloud API (Meta), using an approved
-// "authentication" message template with a copy-code button.
-//
-// Required environment (server only, never NEXT_PUBLIC_):
-//   WHATSAPP_TOKEN            permanent System User access token
-//   WHATSAPP_PHONE_NUMBER_ID  the sender's Phone number ID from WhatsApp Manager
-// Optional:
-//   WHATSAPP_OTP_TEMPLATE     template name (default "mawidi_login_code")
-//   WHATSAPP_TEMPLATE_LANG         template language code (default "ar")
-//   WHATSAPP_API_VERSION      Graph API version (default "v26.0")
-
-type Env = Record<string, string | undefined>;
+// WhatsApp Cloud API (Meta): sends approved template messages.
+// https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages
 
 export type WhatsAppConfig = {
   token: string;
   phoneNumberId: string;
-  template: string;
-  lang: string;
-  apiVersion: string;
+  apiUrl: string; // e.g. https://graph.facebook.com/v26.0
+  language: string;
 };
 
-export function whatsAppConfig(env: Env = process.env): WhatsAppConfig | null {
+/** The sender's settings, or null while WhatsApp is not connected (messages then wait in the outbox). */
+export function whatsAppConfig(env: Record<string, string | undefined> = process.env): WhatsAppConfig | null {
   const token = env.WHATSAPP_TOKEN?.trim();
   const phoneNumberId = env.WHATSAPP_PHONE_NUMBER_ID?.trim();
   if (!token || !phoneNumberId) return null;
-  return {
-    token,
-    phoneNumberId,
-    template: env.WHATSAPP_OTP_TEMPLATE?.trim() || "mawidi_login_code",
-    lang: env.WHATSAPP_TEMPLATE_LANG?.trim() || "ar",
-    apiVersion: env.WHATSAPP_API_VERSION?.trim() || "v26.0",
-  };
-}
-
-/** The request body for an authentication template: the code goes in the body and in the copy-code button. */
-export function loginCodeMessage(cfg: WhatsAppConfig, phone: string, code: string) {
-  return {
-    messaging_product: "whatsapp",
-    recipient_type: "individual",
-    to: phone,
-    type: "template",
-    template: {
-      name: cfg.template,
-      language: { code: cfg.lang },
-      components: [
-        { type: "body", parameters: [{ type: "text", text: code }] },
-        { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: code }] },
-      ],
-    },
-  };
+  const base = (env.WHATSAPP_API_URL?.trim() || "https://graph.facebook.com").replace(/\/+$/, "");
+  const version = env.WHATSAPP_API_VERSION?.trim() || "v26.0";
+  return { token, phoneNumberId, apiUrl: `${base}/${version}`, language: env.WHATSAPP_TEMPLATE_LANG?.trim() || "ar" };
 }
 
 /**
- * Send the code. Returns true when WhatsApp accepted the message.
- * Never logs the code or the token.
+ * A failed send. `retryable`: try the same message again later (rate limit, outage).
+ * `fatal`: the setup is wrong (bad token, unknown phone number id), so stop the
+ * whole run without spending the messages' attempts.
  */
-export async function sendLoginCodeWhatsApp(
-  cfg: WhatsAppConfig,
-  phone: string,
-  code: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<boolean> {
-  try {
-    const res = await fetchImpl(`https://graph.facebook.com/${cfg.apiVersion}/${cfg.phoneNumberId}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(loginCodeMessage(cfg, phone, code)),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (res.ok) return true;
-    const detail = await res.text().catch(() => "");
-    console.error(`[whatsapp] login code not sent: HTTP ${res.status} ${detail.slice(0, 300)}`);
-    return false;
-  } catch (err) {
-    console.error(`[whatsapp] login code not sent: ${(err as Error).name}`);
-    return false;
+export class WhatsAppError extends Error {
+  readonly retryable: boolean;
+  readonly fatal: boolean;
+  constructor(message: string, retryable: boolean, fatal = false) {
+    super(message);
+    this.name = "WhatsAppError";
+    this.retryable = retryable;
+    this.fatal = fatal;
   }
+}
+
+// Graph API error codes worth retrying: throttling and temporary failures.
+const RETRYABLE_CODES = new Set([1, 2, 4, 17, 80007, 130429, 131000, 131016, 131048, 131056]);
+// The setup is wrong (token, account, phone number id, or a template that is
+// missing or does not match): every message would fail the same way.
+const FATAL_CODES = new Set([0, 3, 10, 33, 190, 200, 131005, 131031, 132000, 132001, 132007, 132012, 132015, 132016]);
+
+type GraphError = { error?: { message?: string; code?: number; error_subcode?: number; error_data?: { details?: string } } };
+
+export function classifyError(status: number, body: GraphError): WhatsAppError {
+  const e = body.error ?? {};
+  const code = e.code;
+  const text = `WhatsApp ${status}${code !== undefined ? ` (${code})` : ""}: ${e.error_data?.details || e.message || "unknown error"}`;
+  if (status === 401 || (code !== undefined && FATAL_CODES.has(code))) return new WhatsAppError(text, true, true);
+  if (status === 429 || status >= 500 || (code !== undefined && RETRYABLE_CODES.has(code))) return new WhatsAppError(text, true);
+  return new WhatsAppError(text, false);
+}
+
+/** A template component other than the body, e.g. the copy-code button of an authentication template:
+ *  `{ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: code }] }` */
+export type TemplateComponent = { type: string; sub_type?: string; index?: string; parameters: { type: "text"; text: string }[] };
+
+export type TemplateMessage = { to: string; template: string; params: string[]; components?: TemplateComponent[] };
+
+/** Send one template message. Returns WhatsApp's message id (wamid). */
+export async function sendTemplate(cfg: WhatsAppConfig, msg: TemplateMessage): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`${cfg.apiUrl}/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: msg.to,
+        type: "template",
+        template: {
+          name: msg.template,
+          language: { code: cfg.language },
+          components: [
+            ...(msg.params.length ? [{ type: "body", parameters: msg.params.map((text) => ({ type: "text", text })) }] : []),
+            ...(msg.components ?? []),
+          ],
+        },
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    throw new WhatsAppError(`WhatsApp unreachable: ${(err as Error).message}`, true);
+  }
+  const body = (await res.json().catch(() => ({}))) as GraphError & { messages?: { id?: string }[] };
+  if (!res.ok) throw classifyError(res.status, body);
+  const id = body.messages?.[0]?.id;
+  if (!id) throw new WhatsAppError("WhatsApp accepted the request but returned no message id", true);
+  return id;
 }

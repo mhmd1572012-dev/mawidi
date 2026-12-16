@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto
 import { cookies } from "next/headers";
 import { io } from "next/cache";
 import { db } from "./db";
-import { sendLoginCodeWhatsApp, whatsAppConfig } from "./whatsapp";
+import { canSendLoginCodes, sendLoginCode } from "./login-code";
 
 export const SESSION_COOKIE = "mawidi_session";
 const SESSION_DAYS = 30;
@@ -19,7 +19,7 @@ const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
  * never shown: it goes only to the owner's WhatsApp.
  */
 export function showCodeOnScreen(): boolean {
-  return process.env.NODE_ENV !== "production" && !whatsAppConfig();
+  return process.env.NODE_ENV !== "production" && !canSendLoginCodes();
 }
 
 export type RequestCodeResult =
@@ -44,8 +44,8 @@ export async function requestLoginCode(phone: string): Promise<RequestCodeResult
 
   if (showCodeOnScreen()) return { ok: true, devCode: code };
 
-  const wa = whatsAppConfig();
-  const sent = wa ? await sendLoginCodeWhatsApp(wa, phone, code) : false;
+  const wa = canSendLoginCodes();
+  const sent = wa && (await sendLoginCode(phone, code));
   if (!sent) {
     // Nothing reached the owner: drop the code so they can retry at once.
     await db.run("DELETE FROM login_codes WHERE phone = ?", [phone]);

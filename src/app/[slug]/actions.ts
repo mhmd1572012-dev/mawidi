@@ -1,5 +1,7 @@
 "use server";
 
+import { after } from "next/server";
+import { deliverDueMessages } from "@/lib/outbox";
 import { revalidatePath } from "next/cache";
 import { normalizePhone } from "@/lib/format";
 import {
@@ -60,6 +62,7 @@ export async function bookAction(input: {
       code: null,
     };
   }
+  sendConfirmationSoon();
   revalidatePath("/dashboard");
   return { error: null, code: result.code };
 }
@@ -70,4 +73,11 @@ export async function cancelAction(formData: FormData): Promise<void> {
   await cancelBookingByCustomer(shop.id, String(formData.get("code")));
   revalidatePath(`/${shop.slug}/b/${formData.get("code")}`);
   revalidatePath("/dashboard");
+}
+
+/** Send the new booking's confirmation once the response is out, instead of waiting for the schedule. */
+function sendConfirmationSoon() {
+  after(() =>
+    deliverDueMessages({ limit: 10 }).catch((err) => console.error("[whatsapp] immediate send failed:", err)),
+  );
 }
