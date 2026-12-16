@@ -1,9 +1,10 @@
 "use server";
 
 import { after } from "next/server";
-import { deliverDueMessages } from "@/lib/outbox";
+import { deliverAll } from "@/lib/outbox";
 import { revalidatePath } from "next/cache";
 import { normalizePhone } from "@/lib/format";
+import { normalizeEmail } from "@/lib/email";
 import {
   BOOKING_WINDOW_DAYS,
   cancelBookingByCustomer,
@@ -39,6 +40,7 @@ export async function bookAction(input: {
   start: number;
   name: string;
   phone: string;
+  email: string;
 }): Promise<BookState> {
   const shop = await getShopBySlug(String(input.slug));
   if (!shop) return { error: "المحل غير موجود.", code: null };
@@ -47,12 +49,14 @@ export async function bookAction(input: {
   if (name.length < 2) return { error: "اكتب اسمك من فضلك.", code: null };
   const phone = normalizePhone(String(input.phone ?? ""));
   if (!phone) return { error: "رقم الجوال غير صحيح. مثال: 05XXXXXXXX", code: null };
+  const email = normalizeEmail(String(input.email ?? ""));
+  if (!email) return { error: "البريد الإلكتروني غير صحيح. مثال: name@gmail.com", code: null };
   if (!ISO_DATE.test(input.date) || !Number.isInteger(input.start)) {
     return { error: "اختر يوماً ووقتاً.", code: null };
   }
   const serviceIds = Array.isArray(input.serviceIds) ? input.serviceIds.slice(0, 10).map(Number) : [];
 
-  const result = await createBooking({ shop, serviceIds, date: input.date, start: input.start, customerName: name, customerPhone: phone });
+  const result = await createBooking({ shop, serviceIds, date: input.date, start: input.start, customerName: name, customerPhone: phone, customerEmail: email });
   if (!result.ok) {
     return {
       error:
@@ -70,14 +74,12 @@ export async function bookAction(input: {
 export async function cancelAction(formData: FormData): Promise<void> {
   const shop = await getShopBySlug(String(formData.get("slug")));
   if (!shop) return;
-  await cancelBookingByCustomer(shop.id, String(formData.get("code")));
+  if (await cancelBookingByCustomer(shop.id, String(formData.get("code")))) sendConfirmationSoon();
   revalidatePath(`/${shop.slug}/b/${formData.get("code")}`);
   revalidatePath("/dashboard");
 }
 
-/** Send the new booking's confirmation once the response is out, instead of waiting for the schedule. */
+/** Send the new messages once the response is out, instead of waiting for the schedule. */
 function sendConfirmationSoon() {
-  after(() =>
-    deliverDueMessages({ limit: 10 }).catch((err) => console.error("[whatsapp] immediate send failed:", err)),
-  );
+  after(() => deliverAll({ limit: 10 }).catch((err) => console.error("[outbox] immediate send failed:", err)));
 }

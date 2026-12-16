@@ -2,7 +2,7 @@
 import { db, transaction, type Sql } from "./db";
 import { computeSlots, type Interval, type Slot } from "./slots";
 import { addDays, nowInZone, weekdayOf } from "./format";
-import { queueBookingMessages } from "./notify";
+import { queueBookingMessages, queueOwnerCancelEmail } from "./notify";
 
 export type Shop = {
   id: number;
@@ -127,8 +127,9 @@ export type CreateBookingInput = {
   start: number;
   customerName: string;
   customerPhone: string; // already normalised
+  customerEmail?: string | null; // already normalised
   byOwner?: boolean; // added by hand from the calendar
-  notify?: boolean; // queue WhatsApp confirmation and reminder (default true)
+  notify?: boolean; // queue the customer's confirmation and reminder (default true)
 };
 
 export type CreateBookingResult = { ok: true; code: string } | { ok: false; error: "slot_taken" | "invalid" };
@@ -151,9 +152,10 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
     if (!slot.available) return { ok: false, error: "slot_taken" } as const;
 
     const customer = (await tx.get<{ id: number }>(
-      `INSERT INTO customers (shop_id, name, phone) VALUES (?, ?, ?)
-       ON CONFLICT (shop_id, phone) DO UPDATE SET name = excluded.name RETURNING id`,
-      [shop.id, input.customerName, input.customerPhone],
+      `INSERT INTO customers (shop_id, name, phone, email) VALUES (?, ?, ?, ?)
+       ON CONFLICT (shop_id, phone) DO UPDATE SET name = excluded.name, email = COALESCE(excluded.email, customers.email)
+       RETURNING id`,
+      [shop.id, input.customerName, input.customerPhone, input.customerEmail ?? null],
     ))!;
 
     const code = newCode();
@@ -168,15 +170,18 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
       ]);
     }
 
-    if (input.notify !== false) await queueBookingMessages(tx, {
+    await queueBookingMessages(tx, {
       shop,
       bookingId: booking.id,
       code,
       phone: input.customerPhone,
+      email: input.customerEmail ?? null,
       customerName: input.customerName,
       date: input.date,
       start: input.start,
       end: input.start + duration,
+      notifyCustomer: input.notify !== false,
+      notifyOwner: !input.byOwner,
     });
     return { ok: true, code } as const;
   });
@@ -213,6 +218,7 @@ export async function cancelBookingByCustomer(shopId: number, code: string): Pro
     );
     if (!booking) return false;
     await tx.run("DELETE FROM messages WHERE booking_id = ? AND status = 'pending' AND kind = 'reminder'", [booking.id]);
+    await queueOwnerCancelEmail(tx, shopId, booking.id);
     return true;
   });
 }
@@ -227,8 +233,8 @@ export async function countBookingsThisMonth(shop: Shop): Promise<number> {
 }
 
 export async function getPendingMessages(shopId: number, limit = 10) {
-  return db.all<{ to_phone: string; kind: string; body: string; send_at: string }>(
-    "SELECT to_phone, kind, body, send_at FROM messages WHERE shop_id = ? AND status = 'pending' ORDER BY id DESC LIMIT ?",
+  return db.all<{ channel: string; to_phone: string; to_email: string | null; kind: string; body: string; send_at: string }>(
+    "SELECT channel, to_phone, to_email, kind, body, send_at FROM messages WHERE shop_id = ? AND status = 'pending' ORDER BY id DESC LIMIT ?",
     [shopId, limit],
   );
 }
@@ -240,7 +246,7 @@ export async function getShopByOwner(ownerId: number): Promise<Shop | null> {
 }
 
 const RESERVED_SLUGS = new Set([
-  "dashboard", "login", "logout", "setup", "signup", "api", "admin", "b", "app", "www",
+  "dashboard", "login", "logout", "setup", "account", "calendar", "customers", "signup", "api", "admin", "b", "app", "www",
   "pricing", "help", "support", "terms", "privacy", "about", "_next", "static",
 ]);
 

@@ -194,6 +194,26 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS next_try_at TEXT;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS last_error TEXT;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS provider_id TEXT;
 CREATE INDEX IF NOT EXISTS messages_due ON messages (send_at) WHERE status = 'pending';
+
+-- Email is the main channel: owners sign in and recover their account by email,
+-- and booking messages go to the customer's and the owner's email.
+ALTER TABLE owners ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE owners ALTER COLUMN phone DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS owners_by_email ON owners (email);
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'whatsapp';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS to_email TEXT;
+
+-- One-time email codes, stored hashed. owner_id is set when a signed-in owner
+-- adds or changes their email: the code then proves they own the new address.
+CREATE TABLE IF NOT EXISTS email_codes (
+  email TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  owner_id INTEGER REFERENCES owners(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 `;
 
 /** A demo shop so a fresh install has something to show. Its owner signs in with 0500000000. */

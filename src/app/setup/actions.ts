@@ -24,7 +24,7 @@ export async function saveShopAction(_: SetupState, formData: FormData): Promise
   }
   if (slugState === "taken") return { error: "هذا الرابط مستخدم. جرّب رابطاً آخر." };
 
-  await saveShopInfo(owner.id, owner.phone, { name, category, district, slug });
+  await saveShopInfo(owner.id, owner.phone ?? "", { name, category, district, slug });
   redirect("/setup/services");
 }
 

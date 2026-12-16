@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { WhatsAppError, type WhatsAppConfig } from "../src/lib/whatsapp.ts";
 
 process.env.MAWIDI_PGLITE = "memory";
+// WhatsApp messages are only queued once WhatsApp is connected.
+process.env.WHATSAPP_TOKEN = "t";
+process.env.WHATSAPP_PHONE_NUMBER_ID = "1";
 process.env.NEXT_PUBLIC_BASE_URL = "https://mawidi.test";
 
 const { db } = await import("../src/lib/db.ts");

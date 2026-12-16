@@ -21,6 +21,7 @@ export function NewBookingForm({
 }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [picked, setPicked] = useState<number[]>([]);
   const [date, setDate] = useState(initialDate);
   const [slots, setSlots] = useState<Slot[] | null>(null);
@@ -58,7 +59,7 @@ export function NewBookingForm({
     if (picked.length === 0) return setError("اختر خدمة واحدة على الأقل.");
     if (start === null) return setError("اختر وقت الموعد.");
     startSaving(async () => {
-      const res = await addBookingAction({ serviceIds: picked, date, start, name, phone, notify });
+      const res = await addBookingAction({ serviceIds: picked, date, start, name, phone, email, notify });
       if (res?.error) setError(res.error);
     });
   }
@@ -85,6 +86,19 @@ export function NewBookingForm({
             placeholder="05XXXXXXXX"
             autoComplete="off"
             required
+          />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-semibold">
+          البريد الإلكتروني (اختياري)
+          <input
+            className={input}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            type="email"
+            inputMode="email"
+            dir="ltr"
+            placeholder="name@gmail.com"
+            autoComplete="off"
           />
         </label>
       </section>
@@ -147,8 +161,8 @@ export function NewBookingForm({
       <label className="flex items-start gap-3 bg-white rounded-2xl p-4 cursor-pointer">
         <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} className="size-5 mt-0.5 accent-[#0f5e59]" />
         <span>
-          <span className="font-semibold block">أرسل تأكيداً للزبون على واتساب</span>
-          <span className="text-sm text-muted">مع تذكير قبل الموعد بساعتين.</span>
+          <span className="font-semibold block">أرسل تأكيداً للزبون على بريده</span>
+          <span className="text-sm text-muted">مع تذكير قبل الموعد بساعتين، إذا كتبت بريده.</span>
         </span>
       </label>
 
