@@ -1,5 +1,7 @@
 "use server";
 
+import { after } from "next/server";
+import { deliverDueMessages } from "@/lib/outbox";
 import { redirect } from "next/navigation";
 import { isValidISODate, normalizePhone } from "@/lib/format";
 import { requireShop } from "@/lib/guard";
@@ -54,5 +56,13 @@ export async function addBookingAction(input: {
           : `تعذّر الحفظ. اختر خدمة ووقتاً خلال ${OWNER_WINDOW_DAYS} يوماً القادمة.`,
     };
   }
+  sendConfirmationSoon();
   redirect(`/calendar?d=${input.date}`);
+}
+
+/** Send the new booking's confirmation once the response is out, instead of waiting for the schedule. */
+function sendConfirmationSoon() {
+  after(() =>
+    deliverDueMessages({ limit: 10 }).catch((err) => console.error("[whatsapp] immediate send failed:", err)),
+  );
 }

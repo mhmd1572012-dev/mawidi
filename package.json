@@ -7,10 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test --no-warnings tests/*.test.ts"
+    "test": "node --import ./tests/ts-resolve.mjs --test --no-warnings tests/*.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
+    "@vercel/schedules": "^0.0.4",
     "next": "16.5.1",
     "pg": "^8.23.1",
     "react": "19.3.1",

@@ -12,6 +12,7 @@ import {
   type BookingStatus,
 } from "@/lib/repo";
 import { BASE_URL } from "@/lib/notify";
+import { whatsAppConfig } from "@/lib/whatsapp";
 import { setStatusAction } from "./actions";
 import { requireShop } from "@/lib/guard";
 import { logoutAction } from "@/app/login/actions";
@@ -116,7 +117,11 @@ async function Dashboard() {
           <h2 className="text-[17px] font-bold">رسائل واتساب بانتظار الإرسال</h2>
           <span className="text-xs text-muted">هذا الشهر: {toArabicDigits(monthCount)} حجز</span>
         </div>
-        <p className="text-xs text-muted">تُرسل تلقائياً بعد ربط حساب واتساب للأعمال.</p>
+        <p className="text-xs text-muted">
+          {whatsAppConfig()
+            ? "تُرسل تلقائياً: التأكيد فور الحجز، والتذكير قبل الموعد بساعتين."
+            : "تُرسل تلقائياً بعد ربط حساب واتساب للأعمال."}
+        </p>
         {outbox.length === 0 ? (
           <p className="text-sm text-muted">لا توجد رسائل.</p>
         ) : (
