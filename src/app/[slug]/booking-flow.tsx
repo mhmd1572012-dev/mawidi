@@ -28,6 +28,7 @@ export function BookingFlow({
   const [start, setStart] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loadingSlots, startLoading] = useTransition();
   const [submitting, startSubmit] = useTransition();
@@ -54,7 +55,7 @@ export function BookingFlow({
     if (start === null) return;
     setError(null);
     startSubmit(async () => {
-      const res = await bookAction({ slug, serviceIds: picked, date, start, name, phone });
+      const res = await bookAction({ slug, serviceIds: picked, date, start, name, phone, email });
       if (res.code) {
         router.push(`/${slug}/b/${res.code}`);
       } else {
@@ -207,7 +208,7 @@ export function BookingFlow({
             />
           </label>
           <label className="flex flex-col gap-2">
-            <span className="text-sm font-semibold">رقم الجوال (واتساب)</span>
+            <span className="text-sm font-semibold">رقم الجوال</span>
             <input
               required
               type="tel"
@@ -219,7 +220,23 @@ export function BookingFlow({
               onChange={(e) => setPhone(e.target.value)}
               className="h-13 rounded-2xl bg-white border-[1.5px] border-[#C9C5BC] px-4 text-base text-right outline-none focus:border-brand"
             />
-            <span className="text-xs text-muted">سيصلك تأكيد الحجز وتذكير قبل الموعد على واتساب.</span>
+          </label>
+          <label className="flex flex-col gap-2">
+            <span className="text-sm font-semibold">البريد الإلكتروني</span>
+            <input
+              required
+              type="email"
+              dir="ltr"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="name@gmail.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="h-13 rounded-2xl bg-white border-[1.5px] border-[#C9C5BC] px-4 text-base text-right outline-none focus:border-brand"
+            />
+            <span className="text-xs text-muted">سيصلك تأكيد الحجز وتذكير قبل الموعد على بريدك.</span>
           </label>
           {error && <p role="alert" className="rounded-xl bg-amber-soft text-[#7A4113] p-3 text-sm">{error}</p>}
         </form>

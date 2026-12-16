@@ -3,8 +3,14 @@
 import { useActionState } from "react";
 import { verifyCodeAction, type FormState } from "../actions";
 
-export function CodeForm({ length }: { length: number }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(verifyCodeAction, { error: null });
+export function CodeForm({
+  length,
+  verify = verifyCodeAction,
+}: {
+  length: number;
+  verify?: (state: FormState, data: FormData) => Promise<FormState>;
+}) {
+  const [state, action, pending] = useActionState<FormState, FormData>(verify, { error: null });
   return (
     <form action={action} className="flex flex-col gap-4">
       <label className="flex flex-col gap-2">

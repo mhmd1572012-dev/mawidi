@@ -46,7 +46,7 @@ async function BookingDetails({ params }: { params: PageProps<"/[slug]/b/[code]"
         <p className="text-muted leading-relaxed">
           {cancelled
             ? "إذا غيّرت رأيك تقدر تحجز موعداً جديداً في أي وقت."
-            : "أرسلنا التفاصيل إلى واتساب، وسنذكّرك قبل الموعد بساعتين."}
+            : "أرسلنا التفاصيل إلى بريدك، وسنذكّرك قبل الموعد بساعتين."}
         </p>
       </div>
 

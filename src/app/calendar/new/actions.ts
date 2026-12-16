@@ -1,9 +1,10 @@
 "use server";
 
 import { after } from "next/server";
-import { deliverDueMessages } from "@/lib/outbox";
+import { deliverAll } from "@/lib/outbox";
 import { redirect } from "next/navigation";
 import { isValidISODate, normalizePhone } from "@/lib/format";
+import { normalizeEmail } from "@/lib/email";
 import { requireShop } from "@/lib/guard";
 import { createBooking, getServices, getSlots, OWNER_WINDOW_DAYS } from "@/lib/repo";
 import type { Slot } from "@/lib/slots";
@@ -29,6 +30,7 @@ export async function addBookingAction(input: {
   start: number;
   name: string;
   phone: string;
+  email?: string;
   notify: boolean;
 }): Promise<{ error: string }> {
   const { shop } = await requireShop();
@@ -36,6 +38,9 @@ export async function addBookingAction(input: {
   if (name.length < 2) return { error: "اكتب اسم الزبون." };
   const phone = normalizePhone(String(input.phone ?? ""));
   if (!phone) return { error: "رقم الجوال غير صحيح. مثال: 05XXXXXXXX" };
+  const rawEmail = String(input.email ?? "").trim();
+  const email = rawEmail ? normalizeEmail(rawEmail) : null;
+  if (rawEmail && !email) return { error: "البريد الإلكتروني غير صحيح. اتركه فارغاً أو اكتبه مثل name@gmail.com" };
   if (!isValidISODate(input.date) || !Number.isInteger(input.start)) return { error: "اختر اليوم والوقت." };
 
   const result = await createBooking({
@@ -45,6 +50,7 @@ export async function addBookingAction(input: {
     start: input.start,
     customerName: name,
     customerPhone: phone,
+    customerEmail: email,
     byOwner: true,
     notify: input.notify === true,
   });
@@ -60,9 +66,7 @@ export async function addBookingAction(input: {
   redirect(`/calendar?d=${input.date}`);
 }
 
-/** Send the new booking's confirmation once the response is out, instead of waiting for the schedule. */
+/** Send the new messages once the response is out, instead of waiting for the schedule. */
 function sendConfirmationSoon() {
-  after(() =>
-    deliverDueMessages({ limit: 10 }).catch((err) => console.error("[whatsapp] immediate send failed:", err)),
-  );
+  after(() => deliverAll({ limit: 10 }).catch((err) => console.error("[outbox] immediate send failed:", err)));
 }

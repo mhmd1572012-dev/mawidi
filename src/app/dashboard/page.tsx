@@ -12,7 +12,7 @@ import {
   type BookingStatus,
 } from "@/lib/repo";
 import { BASE_URL } from "@/lib/notify";
-import { whatsAppConfig } from "@/lib/whatsapp";
+import { emailConfig } from "@/lib/email";
 import { setStatusAction } from "./actions";
 import { requireShop } from "@/lib/guard";
 import { logoutAction } from "@/app/login/actions";
@@ -27,6 +27,13 @@ const STATUS: Record<BookingStatus, { label: string; cls: string }> = {
   cancelled: { label: "ملغى", cls: "bg-[#ECEAE4] text-muted line-through" },
 };
 
+const KIND_LABEL: Record<string, string> = {
+  confirmation: "تأكيد",
+  reminder: "تذكير",
+  owner_booking: "حجز جديد (لك)",
+  owner_cancel: "إلغاء (لك)",
+};
+
 const NEXT_ACTIONS: Record<BookingStatus, { status: BookingStatus; label: string }[]> = {
   confirmed: [
     { status: "arrived", label: "وصل" },
@@ -39,19 +46,20 @@ const NEXT_ACTIONS: Record<BookingStatus, { status: BookingStatus; label: string
   cancelled: [{ status: "confirmed", label: "استرجاع" }],
 };
 
-export default function DashboardPage() {
+export default function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
   return (
     <>
       <Suspense fallback={<div className="p-10 text-center text-muted">جارٍ التحميل…</div>}>
-        <Dashboard />
+        <Dashboard searchParams={searchParams} />
       </Suspense>
       <OwnerNav active="today" />
     </>
   );
 }
 
-async function Dashboard() {
-  const { shop } = await requireShop();
+async function Dashboard({ searchParams }: { searchParams: PageProps<"/dashboard">["searchParams"] }) {
+  const { owner, shop } = await requireShop();
+  const { email: emailAdded } = await searchParams;
   await io();
 
   const today = nowInZone(shop.timezone).date;
@@ -78,11 +86,25 @@ async function Dashboard() {
           <Link href="/setup/services" className="h-11 px-3 rounded-xl bg-white border border-line text-sm font-semibold grid place-items-center">
             الخدمات والدوام
           </Link>
+          <Link href="/account/email" aria-label="البريد الإلكتروني" className="h-11 px-3 rounded-xl bg-white border border-line text-sm font-semibold grid place-items-center">
+            بريدي
+          </Link>
           <form action={logoutAction}>
             <button type="submit" className="h-11 px-3 rounded-xl text-sm text-muted">خروج</button>
           </form>
         </div>
       </div>
+
+      {!owner.email && (
+        <Link href="/account/email" className="rounded-2xl bg-amber-soft text-[#7A4113] p-3 text-sm leading-relaxed">
+          <span className="font-semibold">أضف بريدك الإلكتروني</span>: هو طريقة دخولك لحسابك واستعادته، وعليه تصلك إشعارات الحجوزات. اضغط هنا ←
+        </Link>
+      )}
+      {emailAdded && owner.email && (
+        <p className="rounded-2xl bg-wa text-wa-ink p-3 text-sm">
+          تم ربط بريدك <span dir="ltr">{owner.email}</span>. ستدخل به من الآن.
+        </p>
+      )}
 
       <div className="grid grid-cols-3 gap-2.5">
         <Stat label="حجوزات اليوم" value={toArabicDigits(active.length)} highlight />
@@ -114,13 +136,13 @@ async function Dashboard() {
 
       <section className="flex flex-col gap-2.5">
         <div className="flex justify-between items-baseline">
-          <h2 className="text-[17px] font-bold">رسائل واتساب بانتظار الإرسال</h2>
+          <h2 className="text-[17px] font-bold">رسائل بانتظار الإرسال</h2>
           <span className="text-xs text-muted">هذا الشهر: {toArabicDigits(monthCount)} حجز</span>
         </div>
         <p className="text-xs text-muted">
-          {whatsAppConfig()
-            ? "تُرسل تلقائياً: التأكيد فور الحجز، والتذكير قبل الموعد بساعتين."
-            : "تُرسل تلقائياً بعد ربط حساب واتساب للأعمال."}
+          {emailConfig()
+            ? "تُرسل تلقائياً على البريد: التأكيد فور الحجز، والتذكير قبل الموعد بساعتين."
+            : "تُرسل تلقائياً بعد تفعيل إرسال البريد."}
         </p>
         {outbox.length === 0 ? (
           <p className="text-sm text-muted">لا توجد رسائل.</p>
@@ -128,7 +150,7 @@ async function Dashboard() {
           outbox.map((m, i) => (
             <div key={i} className="rounded-2xl bg-wa p-3 text-sm flex flex-col gap-1">
               <span className="text-xs font-semibold text-wa-ink" dir="ltr">
-                +{m.to_phone} · {m.kind === "reminder" ? "تذكير" : "تأكيد"}
+                {m.channel === "email" ? m.to_email : `+${m.to_phone}`} · {KIND_LABEL[m.kind] ?? m.kind}
               </span>
               <span className="whitespace-pre-line leading-relaxed">{m.body}</span>
             </div>
